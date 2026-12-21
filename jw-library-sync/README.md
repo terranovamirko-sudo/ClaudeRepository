@@ -66,7 +66,7 @@ Uniscile a quelle del telefono, una volta sola:
 
 - Il telefono deve essere acceso e collegato: senza telefono non c'è JW Library sul PC.
 - Con Android 9 o precedente vedi lo schermo del telefono invece di una finestra separata.
-  Con Android 10, 11 e 12 tieni il telefono sbloccato.
+  Con Android 10, 11 e 12 tieni il telefono sbloccato; dal 13 in poi di solito lo schermo può restare spento.
 - Con il debug attivo, un PC autorizzato può controllare il telefono: autorizza solo il tuo e disattiva il debug quando non ti serve.
   Alcune app bancarie potrebbero non aprirsi finché è attivo.
 - PC e telefono comunicano direttamente: le tue note non passano da Internet.
