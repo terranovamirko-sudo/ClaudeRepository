@@ -1,0 +1,17 @@
+# Temporary: removed once jw-library-sync has been tried on real Windows.
+name: Prova temporanea Windows
+on:
+  push:
+    branches: [claude/awesome-mccarthy-d8hv3t]
+permissions:
+  contents: read
+jobs:
+  prova:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prova
+        shell: powershell
+        continue-on-error: true
+        run: ./.github/prova-windows.ps1
