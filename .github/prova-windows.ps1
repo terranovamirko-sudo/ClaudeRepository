@@ -46,7 +46,7 @@ static class Scrcpy {
 }
 '@
 # Reads the text shown in another console window, or presses keys in it.
-Add-Type -OutputAssembly "$work\con.exe" -OutputType ConsoleApplication -TypeDefinition @'
+Add-Type -OutputAssembly "$work\tasti.exe" -OutputType ConsoleApplication -TypeDefinition @'
 using System; using System.IO; using System.Runtime.InteropServices; using System.Text;
 static class Con {
     [StructLayout(LayoutKind.Sequential)] struct COORD { public short X, Y; }
@@ -89,8 +89,8 @@ function New-Case($name, [switch]$Real) {
     $env:FAKE = $dir; $env:LOCALAPPDATA = $dir; $script:case = $dir
 }
 function Open-Bat($folder = $source) { $p = Start-Process (Join-Path $folder 'avvia.bat') -PassThru; $null = $p.Handle; $p }  # same as a double click
-function Get-Screen($p) { & "$work\con.exe" read $p.Id "$work\screen.txt"; if ($LASTEXITCODE) { return '' }; [IO.File]::ReadAllText("$work\screen.txt") }
-function Send-Keys($p, $keys) { & "$work\con.exe" keys $p.Id $keys }
+function Get-Screen($p) { & "$work\tasti.exe" read $p.Id "$work\screen.txt"; if ($LASTEXITCODE) { return '' }; [IO.File]::ReadAllText("$work\screen.txt") }
+function Send-Keys($p, $keys) { & "$work\tasti.exe" keys $p.Id $keys }
 function Get-Log($kind) { if (Test-Path "$case\log.txt") { @([IO.File]::ReadAllLines("$case\log.txt") | Where-Object { $_ -like "$kind|*" }) } else { @() } }
 function Wait-For([scriptblock]$test, $what, $p, $secs = 40) {
     $end = (Get-Date).AddSeconds($secs)
