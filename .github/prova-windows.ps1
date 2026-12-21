@@ -91,7 +91,7 @@ function New-Case($name, [switch]$Real) {
 function Open-Bat($folder = $source) { $p = Start-Process (Join-Path $folder 'avvia.bat') -PassThru; $null = $p.Handle; $p }  # same as a double click
 function Get-Screen($p) { & "$work\tasti.exe" read $p.Id "$work\screen.txt"; if ($LASTEXITCODE) { return '' }; [IO.File]::ReadAllText("$work\screen.txt") }
 function Send-Keys($p, $keys) { & "$work\tasti.exe" keys $p.Id $keys }
-function Get-Log($kind) { if (Test-Path "$case\log.txt") { @([IO.File]::ReadAllLines("$case\log.txt") | Where-Object { $_ -like "$kind|*" }) } else { @() } }
+function Get-Log($kind) { $lines = if (Test-Path "$case\log.txt") { [IO.File]::ReadAllLines("$case\log.txt") | Where-Object { $_ -like "$kind|*" } }; , @($lines) }
 function Wait-For([scriptblock]$test, $what, $p, $secs = 40) {
     $end = (Get-Date).AddSeconds($secs)
     while ((Get-Date) -lt $end) { if (& $test) { return }; Start-Sleep -Milliseconds 300 }
