@@ -1,0 +1,3 @@
+# Windows needs these files exactly as they are: CRLF line endings, and a BOM in the .ps1.
+*.bat -text
+*.ps1 -text
