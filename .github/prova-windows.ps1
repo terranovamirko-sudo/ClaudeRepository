@@ -125,7 +125,7 @@ $tests = [ordered]@{
         $expected = '--serial=R5CT123|--start-app=org.jw.jwlibrary.mobile|--window-title=JW Library (telefono)|--video-bit-rate=16M|--keep-active|--mouse-bind=b-b-|--new-display=1280x900/160|--flex-display|--no-vd-system-decorations|--no-vd-destroy-content|--display-ime-policy=hide'
         Assert (($args1 -join '|') -eq $expected) 'opzioni passate a scrcpy'
         $b = Open-Bat $folder; Wait-For { (Get-Log scrcpy).Count -eq 2 -and (Get-Windows).Count -eq 1 } 'seconda finestra al posto della prima' $b
-        Assert ((Get-Log chiusa) -join ',' -eq 'chiusa|UserClosing') 'la prima finestra si chiude normalmente'
+        Assert ((Get-Log chiusa) -join ',' -eq 'chiusa|TaskManagerClosing') 'la prima finestra riceve una chiusura normale (WM_CLOSE)'
         Assert $a.WaitForExit(15000) 'la prima copia termina'
         Close-Window; Assert-Ended $b 0
     }
@@ -133,7 +133,9 @@ $tests = [ordered]@{
         $ErrorActionPreference = 'Continue'
         $out = (& "$real\scrcpy.exe" @args1 2>&1 | ForEach-Object { "$_" }) -join "`n"; & "$real\adb.exe" kill-server
         Write-Host $out
-        Assert ($out -match 'Could not find ADB device R5CT123' -and $out -notmatch 'unknown|unrecognized|invalid') 'manca solo il telefono'
+        Assert ($out -match 'Could not find any ADB device' -and $out -notmatch 'unknown|unrecognized|invalid') 'manca solo il telefono'
+        $bad = (& "$real\scrcpy.exe" @args1 --opzione-inventata 2>&1 | ForEach-Object { "$_" }) -join "`n"
+        Write-Host $bad; Assert ($bad -match 'unknown|unrecognized|invalid') 'controprova: un''opzione inventata viene rifiutata'
     }
     'due copie in attesa: resta solo l''ultima' = {
         New-Case copie
