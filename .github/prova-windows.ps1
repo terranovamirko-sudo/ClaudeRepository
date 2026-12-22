@@ -6,6 +6,7 @@ $clock = [Diagnostics.Stopwatch]::StartNew()
 function Say($t) { "[{0,4:0}s] {1}" -f $clock.Elapsed.TotalSeconds, $t }
 
 Say "$((Get-CimInstance Win32_OperatingSystem).Caption) $([Environment]::OSVersion.Version) utente $env:USERNAME sessione $((Get-Process -Id $PID).SessionId)"
+Set-TimeZone -Id 'W. Europe Standard Time'; Say "ora italiana: $(Get-Date -Format 's') UTC: $([DateTime]::UtcNow.ToString('s'))"
 Say "EnableLUA = $((Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System).EnableLUA)"
 curl.exe -sS -L -o "$w\jw.zip" https://cfp2.jw-cdn.org/a/a71eeb/16/o/jwlb_E.zip
 Say "scaricato: $((Get-FileHash "$w\jw.zip" -Algorithm MD5).Hash)"
@@ -135,8 +136,17 @@ Step 'automatica, dal PC, scrivendo nella app vera' {
     Start-JW; Nav 'Personal Study'; $p = Page; Check ($p -like '*Nota dal telefono 2*') "JW Library mostra: $p"
     Press (Find $null 'Add Note') 'Add Note'; Start-Sleep 4; Keys 'Scritta nella app del PC'; $t = Get-Date; [void](Wait-For { (([JwSync.Archive]::Read([JwSync.Package]::Open('C:\finto\telefono.jwlibrary', 'C:\finto\guarda')).Notes.Values | ForEach-Object { "$($_.Title)$($_.Text)" }) -join ',') -like '*Scritta nella app del PC*' } 240)
     $n = ([JwSync.Archive]::Read([JwSync.Package]::Open('C:\finto\telefono.jwlibrary', 'C:\finto\guarda')).Notes.Values | ForEach-Object { "$($_.Title)|$($_.Text)" }) -join ', '; Check ($n -like '*Scritta nella app del PC*') "sul telefono dopo $([int]((Get-Date) - $t).TotalSeconds) s: $n"; Say (OurTexts)
+    $n = [JwSync.Archive]::Read($db).Notes.Values | Where-Object { "$($_.Title)$($_.Text)" -like '*Scritta nella app del PC*' } | Select-Object -First 1; $m = ([DateTime]::UtcNow - $n.ModifiedTime).TotalMinutes; Check ($m -ge 0 -and $m -lt 8) "data della nota scritta nella app: $($n.Modified) creata $($n.Created), $([int]$m) minuti fa"
     Phone-Note 'Nota dal telefono 3'; Wait-Text 'Ci sono novità dal telefono' 60; OurButton 'Chiudi e riapri JW Library'; Wait-Text 'Telefono e PC hanno le stesse note' 60; Check ((Titles $db) -like '*Nota dal telefono 3*') "sul PC: $(Titles $db)"
     [void](Wait-For { Win } 30); Start-Sleep 6; Nav 'Personal Study'; $p = Page; Check ($p -like '*Nota dal telefono 3*' -and $p -like '*Scritta nella app del PC*') "JW Library mostra: $p"
+}
+Step 'copia vecchia ripristinata sul PC' {
+    $x = [JwSync.Package]::Open("$([Environment]::GetFolderPath('MyDocuments'))\JW Library - copie di sicurezza\Prima della prima sincronizzazione - PC.jwlibrary", 'C:\finto\vecchia'); $old = Titles $x
+    Press (Find 'Close') 'Close'; Start-Sleep 4; $a = [JwSync.Archive]::Read($x); $b = [JwSync.Archive]::Read($db); $g = $a.Notes.Keys | Where-Object { $b.Notes.ContainsKey($_) } | Select-Object -First 1; "   prima sul PC: $(Titles $db) ; copia vecchia: $old"
+    $d = New-Object JwSync.Db $db; $b.Notes[$g].Text = 'testo nuovo'; $b.Notes[$g].Modified = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); [void][JwSync.Archive]::Update($d, [Func[JwSync.Archive, JwSync.Archive]] { param($y) $b }); $a.Notes[$g].Modified = '2026-01-01T00:00:00Z'
+    [void](Wait-For { ([JwSync.Archive]::Read([JwSync.Package]::Open('C:\finto\telefono.jwlibrary', 'C:\finto\guarda')).Notes.Values | ForEach-Object { $_.Text }) -contains 'testo nuovo' } 120); Start-Sleep 8; Say "testo nuovo sul telefono: $(OurTexts)"
+    [void][JwSync.Archive]::Update($d, [Func[JwSync.Archive, JwSync.Archive]] { param($y) $a }); $d.Dispose(); Wait-Text 'Sul PC c''è una copia vecchia delle note' 120; "   finestre: $((Windows) -join ' ; ')"; OurButton 'Sì, usalo anche sul telefono'; Wait-Text 'Telefono e PC hanno le stesse note' 60
+    Check ((PhoneTitles) -eq $old -and (Titles $db) -eq $old) "come la copia vecchia: telefono $(PhoneTitles) ; PC $(Titles $db)"; Start-JW
 }
 Step 'avvio con Windows' {
     $l = "$([Environment]::GetFolderPath('Startup'))\Sincronizza JW Library.lnk"; Check (Test-Path $l) 'collegamento in Esecuzione automatica'; if (Test-Path $l) { $k = (New-Object -ComObject WScript.Shell).CreateShortcut($l); "   $($k.TargetPath) $($k.Arguments) $($k.WindowStyle)" }

@@ -6,12 +6,15 @@ using System.Text;
 
 namespace JwSync
 {
-    /// <summary>So much is missing on one device that the user must say whether it was deleted on purpose.</summary>
+    /// <summary>So much is missing on one device, or so old, that the user must say whether it was done on purpose.</summary>
     public sealed class QuestionException : Exception
     {
-        public readonly bool OnPhone;
+        public readonly bool OnPhone, WentBack;
         public readonly int Missing;
-        public QuestionException(bool onPhone, int missing) : base("mancano " + missing + " elementi") { OnPhone = onPhone; Missing = missing; }
+        public QuestionException(bool onPhone, int missing, bool wentBack) : base("mancano " + missing + " elementi" + (wentBack ? ", testi più vecchi" : ""))
+        {
+            OnPhone = onPhone; Missing = missing; WentBack = wentBack;
+        }
     }
 
     /// <summary>What a synchronization did.</summary>
@@ -31,7 +34,8 @@ namespace JwSync
     {
         readonly string folder, copies, pc, pcName;
         readonly Func<bool> pcAppIsOpen;
-        bool deletionsConfirmed;
+        QuestionException question;
+        bool phoneConfirmed, pcConfirmed; // what is missing there was deleted on purpose
 
         public Engine(string folder, string copies, string pcDatabase, string pcName, Func<bool> pcAppIsOpen)
         {
@@ -54,11 +58,12 @@ namespace JwSync
             foreach (string f in new[] { Common, Phone }) if (File.Exists(f)) File.Delete(f);
         }
 
-        /// <summary>The user's answer to a <see cref="QuestionException"/>.</summary>
-        public void Answer(bool deletedOnPurpose)
+        /// <summary>The user's answer to the last <see cref="QuestionException"/>.</summary>
+        public void Answer(bool onPurpose)
         {
-            if (deletedOnPurpose) deletionsConfirmed = true;
-            else Forget();
+            if (!onPurpose) Forget();
+            else if (question.OnPhone) phoneConfirmed = true;
+            else pcConfirmed = true;
         }
 
         static Archive Load(string file) { return File.Exists(file) ? Archive.Read(file) : null; }
@@ -83,41 +88,51 @@ namespace JwSync
             Directory.CreateDirectory(Work);
             try
             {
-                Archive start = Load(Common), onPc = null, phone;
+                Archive start = Load(Common), onPc = null, phone = null, given = null;
                 for (int pass = 0; ; pass++)
                 {
                     if (shared) mobile.Take(received); else mobile.Export(received);
                     string db = Package.Open(received, unpacked);
+                    Archive before = phone;
                     phone = Archive.Read(db);
+                    if (pass > 0 && HasLost(before, given, phone)) phone = before; // the user has nothing to do with it: give it everything once more
                     if (pass == 0)
                     {
                         if (File.Exists(pcCopy)) File.Delete(pcCopy);
                         using (Db live = new Db(pc)) live.CopyTo(pcCopy);
                         onPc = Archive.Read(pcCopy);
-                        if (phone.Print() != onPc.Print()) CheckDeletions(start, phone, onPc);
+                        if (start != null)
+                        {
+                            if (!phoneConfirmed) CheckLosses(start, phone, onPc, true);
+                            if (!pcConfirmed) CheckLosses(start, onPc, phone, false);
+                        }
                     }
                     Merger merger;
                     Archive merged = Merger.Merge(start, phone, onPc, out merger);
-                    bool complete = merged.Print() == phone.Print();
-                    if (!complete)
+                    if (pass == 0)
+                    {
+                        report.Doubled += merger.Doubled;
+                        report.Replaced.AddRange(merger.Replaced);
+                    }
+                    if (merged.Print() != phone.Print())
                     {
                         if (pass == 2) throw new PhoneException("not-kept", "JW Library sul telefono non conserva tutte le modifiche");
                         if (pass == 0)
                         {
                             Keep(f => { File.Copy(received, f, true); }, "telefono");
                             report.ToPhone += Difference(phone, merged);
-                            report.Doubled += merger.Doubled;
-                            report.Replaced.AddRange(merger.Replaced);
                         }
                         using (Db copy = new Db(db)) Archive.Update(copy, a => merged);
                         Package.Close(unpacked, sent);
-                        mobile.Restore(sent);
+                        given = merged;
+                        try { mobile.Restore(sent); }
+                        catch (PhoneException e) { if (e.Code != "no-result" || shared) throw; } // the app did not say how it ended: we are going to see it
                         if (!shared) continue; // look again at what the phone has now
                     }
                     // The phone has everything the PC had: from here on that is what they have in common
                     Put(db, Phone);
                     Put(pcCopy, Common);
-                    deletionsConfirmed = false;
+                    phoneConfirmed = pcConfirmed = false;
                     return;
                 }
             }
@@ -150,15 +165,20 @@ namespace JwSync
             return true;
         }
 
-        void CheckDeletions(Archive start, Archive phone, Archive onPc)
+        void CheckLosses(Archive start, Archive side, Archive other, bool isPhone)
         {
-            if (start == null || deletionsConfirmed) return;
-            int all = start.Notes.Count + start.Marks.Count;
-            foreach (Archive side in new[] { phone, onPc })
-            {
-                int missing = Merger.Missing(start, side);
-                if (missing >= 10 || missing > 0 && (missing == all || Merger.WentBack(start, side))) throw new QuestionException(side == phone, missing);
-            }
+            int all, missing = Merger.Missing(start, side, other, out all);
+            question = new QuestionException(isPhone, missing, Merger.WentBack(start, side, other));
+            if (question.WentBack || IsMuch(missing, all)) throw question;
+        }
+
+        static bool IsMuch(int missing, int all) { return missing >= 10 || missing > 0 && missing == all; }
+
+        /// <summary>Whether much of what the phone had, and was given back, is no longer there after a restore.</summary>
+        static bool HasLost(Archive before, Archive given, Archive now)
+        {
+            List<string> notes = before.Notes.Keys.Where(given.Notes.ContainsKey).ToList(), marks = before.Marks.Keys.Where(given.Marks.ContainsKey).ToList();
+            return IsMuch(notes.Count(k => !now.Notes.ContainsKey(k)) + marks.Count(k => !now.Marks.ContainsKey(k)), notes.Count + marks.Count);
         }
 
         /// <summary>How many things of the user are different.</summary>

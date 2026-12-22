@@ -27,20 +27,26 @@ namespace JwSync
             return report.result;
         }
 
-        /// <summary>How many notes and highlights of the last synchronization are no longer there.</summary>
-        public static int Missing(Archive start, Archive side)
+        /// <summary>How many notes and highlights of the last synchronization are no longer on one side, and would be deleted from the other.</summary>
+        /// <param name="all">How many the other side still has.</param>
+        public static int Missing(Archive start, Archive side, Archive other, out int all)
         {
-            return start.Notes.Keys.Count(k => !side.Notes.ContainsKey(k))
-                + start.Marks.Values.Count(m => !side.Marks.ContainsKey(m.Guid) && !side.Marks.Values.Any(x => Overlap(x, m))); // made longer or shorter, it counts as being there
+            List<string> notes = start.Notes.Keys.Where(other.Notes.ContainsKey).ToList();
+            List<Mark> marks = start.Marks.Values.Where(m => other.Marks.ContainsKey(m.Guid)).ToList();
+            all = notes.Count + marks.Count;
+            return notes.Count(k => !side.Notes.ContainsKey(k))
+                + marks.Count(m => !side.Marks.ContainsKey(m.Guid) && !side.Marks.Values.Any(x => Overlap(x, m))); // made longer or shorter, it counts as being there
         }
 
-        /// <summary>Whether there are notes older than those of the last synchronization: somebody has restored an old backup.</summary>
-        public static bool WentBack(Archive start, Archive side) { return side.Notes.Values.Any(n => IsOld(start, n)); }
-
-        static bool IsOld(Archive start, Note n)
+        /// <summary>Whether one side has texts older than those of the last synchronization, which would replace the ones of the other: somebody has restored an old backup.</summary>
+        public static bool WentBack(Archive start, Archive side, Archive other)
         {
-            Note s;
-            return start.Notes.TryGetValue(n.Guid, out s) && n.Content != s.Content && n.ModifiedTime < s.ModifiedTime.AddMinutes(-10);
+            return side.Notes.Values.Any(n =>
+            {
+                Note s, o;
+                return start.Notes.TryGetValue(n.Guid, out s) && !n.SameWords(s) && n.ModifiedTime < s.ModifiedTime.AddMinutes(-10)
+                    && other.Notes.TryGetValue(n.Guid, out o) && !n.SameWords(o);
+            });
         }
 
         void Run(bool first)
@@ -51,7 +57,7 @@ namespace JwSync
             Join(start.Marks, phone.Marks, pc.Marks, result.Marks, (s, a, b) => a.Copy());
             List<Note> doubles = new List<Note>();
             Dictionary<string, string> doubleOf = new Dictionary<string, string>();
-            Join(start.Notes, Fresh(phone.Notes), Fresh(pc.Notes), result.Notes, (s, a, b) => {
+            Join(start.Notes, phone.Notes, pc.Notes, result.Notes, (s, a, b) => {
                 bool phoneIsNewer = a.ModifiedTime >= b.ModifiedTime;
                 Note newer = phoneIsNewer ? a : b, older = phoneIsNewer ? b : a;
                 if (!older.SameWords(newer) && (s == null || !older.SameWords(s)))
@@ -109,14 +115,6 @@ namespace JwSync
         }
 
         static bool Same(Item x, Item y) { return x == null || y == null ? x == y : x.Content == y.Content; }
-
-        /// <summary>A note older than the one of the last synchronization comes from an old backup: it does not replace the newer one.</summary>
-        Dictionary<string, Note> Fresh(Dictionary<string, Note> notes)
-        {
-            Dictionary<string, Note> fresh = new Dictionary<string, Note>();
-            foreach (Note n in notes.Values) fresh[n.Guid] = IsOld(start, n) ? start.Notes[n.Guid] : n;
-            return fresh;
-        }
 
         // ---- highlights -----------------------------------------------------------------------------
 

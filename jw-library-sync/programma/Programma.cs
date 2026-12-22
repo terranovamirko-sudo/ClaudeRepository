@@ -552,20 +552,24 @@ namespace JwSync
             return "Ultima sincronizzazione: " + day + " alle " + t.ToString("HH:mm", italian) + ".";
         }
 
-        /// <summary>Many things are missing on one side: only the user knows whether they were deleted on purpose.</summary>
+        /// <summary>Many things are missing on one side, or have become older: only the user knows whether it was done on purpose.</summary>
         void Ask(QuestionException q)
         {
             Diary.Write("domanda: " + q.Message + (q.OnPhone ? " sul telefono" : " sul PC"));
             asking = true;
-            Show(Mood.Attention, (q.OnPhone ? "Sul telefono" : "Sul PC") + (q.Missing == 1 ? " manca una nota o evidenziazione" : " mancano " + q.Missing + " note o evidenziazioni"),
-                q.Missing == 1 ? "L'ultima volta c'era ancora. L'hai cancellata tu?" : "L'ultima volta c'erano ancora. Le hai cancellate tu?", true,
-                new Choice((q.Missing == 1 ? "Sì, toglila" : "Sì, toglile") + (q.OnPhone ? " anche dal PC" : " anche dal telefono"), () => Answer(true)), new Choice(q.Missing == 1 ? "No, rimettila" : "No, rimettile", () => Answer(false)));
+            bool one = q.Missing == 1;
+            string here = q.OnPhone ? "Sul telefono" : "Sul PC", other = q.OnPhone ? "PC" : "telefono", what = one ? "manca una nota o evidenziazione" : "mancano " + q.Missing + " note o evidenziazioni";
+            if (q.WentBack) Show(Mood.Attention, here + " c'è una copia vecchia delle note",
+                "Alcuni testi sono più vecchi di quelli dell'ultima sincronizzazione" + (q.Missing > 0 ? " e " + what : "") + ".\n\nHai ripristinato tu un backup, e lo vuoi su tutti e due i dispositivi?", true,
+                new Choice("Sì, usalo anche sul " + other, () => Answer(true)), new Choice("No, rimetti le note più recenti", () => Answer(false)));
+            else Show(Mood.Attention, here + " " + what, one ? "L'ultima volta c'era ancora. L'hai cancellata tu?" : "L'ultima volta c'erano ancora. Le hai cancellate tu?", true,
+                new Choice((one ? "Sì, toglila anche dal " : "Sì, toglile anche dal ") + other, () => Answer(true)), new Choice(one ? "No, rimettila" : "No, rimettile", () => Answer(false)));
         }
 
-        void Answer(bool deletedOnPurpose)
+        void Answer(bool onPurpose)
         {
-            Diary.Write("risposta: " + (deletedOnPurpose ? "cancellate apposta" : "da rimettere"));
-            engine.Answer(deletedOnPurpose);
+            Diary.Write("risposta: " + (onPurpose ? "fatto apposta" : "da rimettere"));
+            engine.Answer(onPurpose);
             asking = false;
             wanted = true;
         }

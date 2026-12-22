@@ -168,6 +168,8 @@ namespace JwSync
             Show();
             ShowWindow(Handle, 5 /* SW_SHOW */); // the first request is ignored in a program that was started hidden, as avvio.ps1 does
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            TopMost = true; // in front of the other windows, which Windows does not always allow by just activating it
+            TopMost = false;
             Activate();
         }
 

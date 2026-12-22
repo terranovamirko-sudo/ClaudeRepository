@@ -363,11 +363,20 @@ public final class Driver {
         }
         if (hold > 0) { step("hold"); Thread.sleep(hold); look(); }
         tap("restore", found);
+        long back = 0; // since when the app has been showing one of its pages again
         for (long end = deadline(90); ; ) {
             List<AccessibilityNodeInfo> nodes = ui.nodes(displayId());
             nodes.addAll(ui.elsewhere(displayId(), JW)); // from here on it cannot be stopped, wherever the app is
             boolean good = Ui.byText(nodes, JW, done) != null;
-            if (!good && Ui.byText(nodes, JW, failed) == null) { alone = false; next(end, "no-result", "the restore did not finish"); continue; }
+            if (!good && Ui.byText(nodes, JW, failed) == null) {
+                alone = false;
+                if (Ui.byId(nodes, JW, "restoring_progress") != null) end = deadline(90); // it is still at work
+                if (Ui.byId(nodes, JW, "nav_personal_study") == null) back = 0;
+                else if (back == 0) back = System.currentTimeMillis();
+                else if (System.currentTimeMillis() - back > 8000 * pace) throw new Stop("no-result", "the app did not say how the restore ended");
+                next(end, "no-result", "the restore did not finish");
+                continue;
+            }
             if ((found = Ui.byId(nodes, "android", "button2")) != null) tap("dismiss", found);
             if (!good) throw new Stop("failed", "JW Library could not restore the archive");
             return "restored";
