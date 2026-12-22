@@ -20,6 +20,7 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
           sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm; ls -la /dev/kvm; df -h / /mnt | cat
+          (sudo apt-get update -qq; sudo apt-get install -y -qq libpulse0 libxkbfile1 libnss3 libasound2t64 libxcomposite1 libxcursor1 libxdamage1 libxi6 libxtst6 libxrandr2 libgl1 libegl1 > /dev/null) 2>&1 | tail -2 &
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           sdkmanager --list 2>/dev/null | grep -oE 'system-images;android-3[67][^ ]*;[^ ]*;x86_64' | sort -u | tee images.txt
           IMG=$(grep -E 'android-${{ matrix.api }}(\.0)?;google_apis_playstore;x86_64' images.txt | head -1); [ -z "$IMG" ] && IMG=$(grep -E 'android-${{ matrix.api }}[^;]*;google_apis_playstore' images.txt | head -1); [ -z "$IMG" ] && IMG=$(grep -E 'android-${{ matrix.api }}' images.txt | head -1)
@@ -29,5 +30,6 @@ jobs:
           adb version | head -2; emulator -version | head -1; avdmanager list device -c | grep -iE 'fold' | tr '\n' ' '
           DEV=$(avdmanager list device -c | grep -E '^pixel_.*fold$' | tail -1); echo no | avdmanager create avd -n prova -k "$IMG" -d "${DEV:-pixel_7}" 2>&1 | tail -1
           nohup emulator -avd prova -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 5000 -cores 4 -change-locale it-IT > emulator.log 2>&1 &
+          sleep 5; pgrep -f qemu-system > /dev/null || { cat emulator.log; exit 1; }
           timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'; sleep 15; tail -3 emulator.log
           python3 .github/prova-android.py jw-library-sync/programma/telefono.apk
