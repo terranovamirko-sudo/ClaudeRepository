@@ -1,0 +1,18 @@
+# Temporary: removed once the whole chain has been tried on a real Windows.
+name: Prova temporanea completa
+on:
+  push:
+    branches: [claude/awesome-mccarthy-d8hv3t]
+permissions:
+  contents: read
+jobs:
+  prova:
+    if: contains(github.event.head_commit.message, 'completa')
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prova
+        shell: powershell
+        continue-on-error: true
+        run: ./.github/prova-completa.ps1
