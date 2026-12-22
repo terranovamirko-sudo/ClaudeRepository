@@ -19,7 +19,8 @@ $pkg = Get-AppxPackage *45909CDBADF3C*
 Say "pacchetto: $($pkg.PackageFamilyName) $($pkg.Version)"
 $data = "$env:LOCALAPPDATA\Packages\$($pkg.PackageFamilyName)"
 
-Add-Type -TypeDefinition ([IO.File]::ReadAllText("$env:GITHUB_WORKSPACE\jw-library-sync\programma\Sqlite.cs")) -ReferencedAssemblies System.Core
+$src = 'Sqlite', 'Archivio', 'Unione' | ForEach-Object { "$env:GITHUB_WORKSPACE\jw-library-sync\programma\$_.cs" }
+Add-Type -Path $src -ReferencedAssemblies System.Core
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
 Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, UIntPtr e); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);'
 $A = [Windows.Automation.AutomationElement]; $all = [Windows.Automation.Condition]::TrueCondition
@@ -53,14 +54,41 @@ function DbState($t) {
 function Step($t, $b) { Say "---- $t"; try { & $b } catch { Say "ERRORE in $t : $_ $($_.InvocationInfo.PositionMessage)" } }
 
 Step 'avvio' { Start-JW; Say "finestra: $((Win).Current.Name)" }
-Step 'condizioni' {
-    Start-Sleep 6
-    $v = Find 'WebView'; $r = $v.Current.BoundingRectangle; "   webview $r"
-    Click ($r.X + $r.Width / 2) ($r.Y + 60); Start-Sleep 1; Keys '^{END}'; Start-Sleep 2; Keys '{END}'; Start-Sleep 1
-    1..15 | ForEach-Object { [W.U]::mouse_event(0x800, 0, 0, -1200, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80 }
-    Start-Sleep 1; $b = Find 'PrimaryButton'; "   Accept attivo: $($b.Current.IsEnabled)"; Press $b 'Accept'; Start-Sleep 5; Tree 25
+
+function Wait-For($b, $seconds) { for ($i = 0; $i -lt $seconds * 2; $i++) { $x = & $b; if ($x) { return $x }; Start-Sleep -Milliseconds 500 } }
+function Nav($name) { Press (Items | Where-Object { $_.Current.Name -eq $name -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.ListItem' } | Select-Object -First 1) $name; Start-Sleep 4 }
+function Page { (Items | ForEach-Object { $_.Current } | Where-Object { $_.ControlType.ProgrammaticName -match 'Text|Edit|Document' -and $_.BoundingRectangle.X -gt 100 -and $_.BoundingRectangle.Y -gt 60 } | ForEach-Object { "'$($_.Name)'" }) -join ' ' }
+function Write-Note($title, $text, $tag) {
+    $d = New-Object JwSync.Db $db
+    try {
+        $a = [JwSync.Archive]::Read($d); $n = New-Object JwSync.Note
+        $n.Guid = [guid]::NewGuid().ToString(); $n.Title = $title; $n.Text = $text; $n.Modified = $n.Created = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $a.Notes[$n.Guid] = $n
+        if ($tag) { $k = "1|$tag"; if (-not $a.Tags.ContainsKey($k)) { $t = New-Object JwSync.Tag; $t.Type = 1; $t.Name = $tag; $a.Tags[$k] = $t }; $a.Tags[$k].Members.Add("N:" + $n.Guid) }
+        Say "scritte $([JwSync.Archive]::Write($d, $a)) modifiche"
+    } finally { $d.Dispose() }
 }
-Step 'file' { Files; DbState 'dopo le condizioni' }
-Step 'studio personale' { Press (Items | Where-Object { $_.Current.Name -eq 'Personal Study' -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.ListItem' } | Select-Object -First 1) 'Personal Study'; Start-Sleep 5; Tree 80 }
-Step 'schema' { $d = New-Object JwSync.Db $db; foreach ($r in $d.Query("SELECT type, name, sql FROM sqlite_master WHERE type IN ('table','index') ORDER BY name")) { "   $($r[0]) $($r[1]): $(([string]$r[2]) -replace '\s+', ' ')" }; $d.Dispose() }
+Step 'condizioni' {
+    $v = Wait-For { Find 'WebView' } 40; $r = $v.Current.BoundingRectangle; "   webview $($r.X) $($r.Y) $($r.Width) $($r.Height)"; Start-Sleep 3
+    Click ($r.X + $r.Width / 2) ($r.Y + $r.Height / 2); Start-Sleep 1
+    $b = Wait-For { 1..10 | ForEach-Object { [W.U]::mouse_event(0x800, 0, 0, -1200, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }; $x = Find 'PrimaryButton'; if ($x.Current.IsEnabled) { $x } } 15
+    if ($b) { Press $b 'Accept'; Start-Sleep 4 } else { Say 'Accept non si attiva' }
+    "   finestre: $((Items | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Window' } | ForEach-Object { $_.Current.Name }) -join ' / ')"
+}
+Step 'nota scritta da noi con la app aperta' {
+    DbState 'prima'; Nav 'Personal Study'; "   pagina: $(Page)"
+    Write-Note 'Nota dal telefono 1' 'arrivata con la app aperta' 'Etichetta prova'; Start-Sleep 3; "   subito: $(Page)"
+    Nav 'Home'; Nav 'Personal Study'; "   dopo essere uscito e rientrato: $(Page)"
+}
+Step 'nota scritta con la app' {
+    Press (Find $null 'Add Note') 'Add Note'; Start-Sleep 4; Tree 60
+    Keys 'Titolo scritto nella app'; Start-Sleep 2; Keys '{TAB}'; Keys 'Testo scritto nella app'; Start-Sleep 3; DbState 'dopo aver scritto'; "   pagina: $(Page)"
+}
+Step 'chiusura' {
+    Press (Find 'Close') 'Close'; foreach ($s in 1, 3, 6, 10) { Start-Sleep $s; Say "processo: $((Get-Process JWLibrary -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id) thread=$($_.Threads.Count) sospesi=$(@($_.Threads | Where-Object WaitReason -eq 'Suspended').Count)" }) -join ',')" }
+    DbState 'app chiusa'
+}
+Step 'nota scritta da noi con la app chiusa' {
+    Write-Note 'Nota dal telefono 2' 'arrivata con la app chiusa' 'Etichetta prova'; DbState 'dopo'; Start-JW; Nav 'Personal Study'; "   pagina: $(Page)"; DbState 'app riaperta'
+}
 Say 'fine'
