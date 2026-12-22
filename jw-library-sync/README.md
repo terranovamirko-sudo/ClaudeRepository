@@ -71,8 +71,8 @@ Prima di cambiare qualcosa il programma salva una copia di sicurezza in Document
 
 ## Aggiornarlo o toglierlo
 
-- **Aggiornarlo**: clic destro sull'icona vicino all'orologio → **Esci**. Sostituisci la cartella e riapri `avvia.bat`.
-- **Toglierlo dal PC**: togli la spunta da **Avvia con Windows**, poi clic destro sull'icona → **Esci**. Cancella la cartella del programma. Premi Windows+R, scrivi `%LOCALAPPDATA%` e cancella anche la cartella `jw-library-sync`.
+- **Aggiornarlo**: clic destro sull'icona vicino all'orologio → **Esci**. Sostituisci la cartella con quella nuova e apri `avvia.bat`.
+- **Toglierlo dal PC**: togli la spunta da **Avvia con Windows**, poi clic destro sull'icona → **Esci**. Cancella la cartella del programma. Poi premi Windows+R, scrivi `%LOCALAPPDATA%`, premi Invio e cancella la cartella `jw-library-sync`. Le copie di sicurezza restano in Documenti.
 - **Toglierlo dal telefono**: in **Impostazioni → App** disinstalla **Sincronizza con il PC**. Poi spegni le **Opzioni sviluppatore** e riaccendi **Blocco automatico**.
 
 ## Per chi legge il codice

@@ -84,7 +84,11 @@ function Ours { $A::RootElement.FindAll('Children', $all) | Where-Object { $_.Cu
 function OurTexts { $v = Ours; if ($v) { (($v.FindAll('Descendants', $all) | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join ' / ') -replace "\s+", ' ' } else { '(nessuna finestra)' } }
 function OurButton($name) { Start-Process "$repo\avvia.bat"; Start-Sleep 6 # brings the window up, as the user would do
     $b = (Ours).FindAll('Descendants', $all) | Where-Object { $_.Current.Name -eq $name } | Select-Object -First 1; if (-not $b) { Say "MANCA IL PULSANTE $name : $(OurTexts)"; return }; $o = $null; if ($b.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$o)) { $o.Invoke() } else { $r = $b.Current.BoundingRectangle; Click ($r.X + $r.Width / 2) ($r.Y + $r.Height / 2) }; Say "premuto '$name'" }
-function Wait-Text($like, $seconds) { $t0 = Get-Date; $x = Wait-For { $t = OurTexts; if ($t -like "*$like*") { $t } } $seconds; if ($x) { Say "OK      '$like' dopo $([int]((Get-Date) - $t0).TotalSeconds) s: $x" } else { Say "FALLITO '$like' non compare: $(OurTexts)" } }
+function Outside { # what does not fit in our window
+    $v = Ours; if (-not $v) { return }; $all1 = @($v.FindAll('Descendants', $all) | ForEach-Object { $_.Current }); $edge = $v.Current.BoundingRectangle; $bar = ($all1 | Where-Object { $_.Name -eq 'Avvia con Windows' } | Select-Object -First 1).BoundingRectangle
+    $all1 | Where-Object { $_.Name -and ($_.BoundingRectangle.Right -gt $edge.Right -or ($_.BoundingRectangle.Y -lt $bar.Y - 4 -and $_.BoundingRectangle.Bottom -gt $bar.Y - 12)) } | ForEach-Object { "'$($_.Name.Substring(0, [Math]::Min(30, $_.Name.Length)))' $($_.BoundingRectangle)" }
+}
+function Wait-Text($like, $seconds) { $t0 = Get-Date; $x = Wait-For { $t = OurTexts; if ($t -like "*$like*") { $t } } $seconds; if ($x) { Say "OK      '$like' dopo $([int]((Get-Date) - $t0).TotalSeconds) s: $x"; $o = @(Outside); if ($o) { Say "FALLITO esce dalla finestra: $($o -join ' ; ')" } } else { Say "FALLITO '$like' non compare: $(OurTexts)" } }
 function Check($ok, $what) { Say $(if ($ok) { "OK      $what" } else { "FALLITO $what" }) }
 function OurProcesses { Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*avvio.ps1*' } }
 function Titles($file) { $d = New-Object JwSync.Db $file; try { ($d.Query('SELECT Title FROM Note ORDER BY Created') | ForEach-Object { $_[0] }) -join ', ' } finally { $d.Dispose() } }
