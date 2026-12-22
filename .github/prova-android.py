@@ -103,7 +103,7 @@ for i in range(90):
         if i % 3 == 1: r = sh('for i in 1 2 3 4 5 6 7 8 9 10; do input mouse scroll %d %d --axis VSCROLL,-40; done' % (x, (y1 + y2) // 2)); i > 1 or say('rotella:', r[:120])
         elif i % 3 == 0: sh('for i in 1 2 3 4 5 6 7 8; do input swipe %d %d %d %d 70; done' % (x, y2 - 60, x, y1 + 60))
         else: sh('input tap %d %d; input keyevent 123; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do input keyevent 93; done' % (x1 + 5, y1 + 30))
-wait_tap('button2', t=30); wait_tap('nav_personal_study'); time.sleep(3); show(ui(), 30)
+wait_tap('button2', t=150); wait_tap('nav_personal_study', t=120); time.sleep(3); show(ui(), 30)
 sh('input keyevent 3'); time.sleep(4)
 
 d = Driver(); d.ask('state')

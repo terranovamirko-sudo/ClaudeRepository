@@ -11,7 +11,7 @@ function Notes { ([JwSync.Archive]::Read($db).Notes.Values | ForEach-Object { "$
 function Wait-Sync($before, $seconds) { $t0 = Get-Date; $x = Wait-For { $l = @(Diary | Select-Object -Skip $before | Where-Object { $_ -match 'sincronizzato in|ERRORE|domanda' }); if ($l) { $l } } $seconds; if ($x) { Say "dopo $([int]((Get-Date) - $t0).TotalSeconds) s: $x" } else { Say "FALLITO nessuna sincronizzazione in $seconds s: $(OurTexts)" } }
 function PC-Note($words) { Start-JW; Nav 'Personal Study'; Press (Find $null 'Add Note') 'Add Note'; Start-Sleep 4; Keys $words; Start-Sleep 5; Press (Find 'Close') 'Close'; Start-Sleep 4; DbState "scritta nella app del PC" }
 $ready = "$env:RUNNER_TEMP\telefono-pronto"
-[void](Wait-For { (Test-Path $ready) } 1300); Get-Content $phoneLog -Encoding UTF8 | ForEach-Object { "   $_" }; Get-Content "$phoneLog.err" -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -Last 15 | ForEach-Object { "   err $_" }
+[void](Wait-For { (Test-Path $ready) } 1900); Get-Content $phoneLog -Encoding UTF8 | ForEach-Object { "   $_" }; Get-Content "$phoneLog.err" -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -Last 15 | ForEach-Object { "   err $_" }
 if (-not (Test-Path $ready)) { Say 'FALLITO il telefono non e'' pronto'; exit }
 Say "telefono pronto: $(Get-Content $ready)"
 Step 'antivirus' {

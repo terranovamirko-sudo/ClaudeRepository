@@ -59,6 +59,7 @@ Prima di cambiare qualcosa il programma salva una copia di sicurezza in Document
 - **Il telefono è collegato, ma il programma non lo trova.** Prova un altro cavo: alcuni servono solo a ricaricare. Se non basta, installa il [driver ufficiale di Samsung](https://developer.samsung.com/galaxy/others/android-usb-driver-for-windows), poi stacca e riattacca il cavo.
 - **Con il Wi-Fi non lo trova più.** Collega il cavo per un momento e premi di nuovo **Usa il Wi-Fi**.
 - **Dice che il telefono non mostra «Sincronizza con il PC».** Sul telefono apri JW Library → **Ricerche → Backup e ripristino → Crea backup** e scegli **Sincronizza con il PC**. Poi lascia chiusa JW Library: al resto pensa il programma.
+- **Hai cambiato telefono.** Prepara quello nuovo come al punto 2. Il programma ti chiede se passare a quello, poi unisce le sue note a quelle del PC.
 - **Un'app della banca non si apre.** Alcune non vogliono il **Debug USB** attivo: spegnilo quando ti serve, poi riaccendilo.
 - **Sul telefono JW Library chiede di accettare le condizioni d'uso.** Aprila e accettale: finché non lo fai la sincronizzazione aspetta.
 - **Altro.** Il motivo è nel **Diario**, in basso nella finestra. Non contiene le tue note.

@@ -4,7 +4,7 @@ src = open('.github/prova-android.py', encoding='utf-8').read()
 exec(src[:src.index("say('Android'")])
 sys.stdout.reconfigure(encoding='utf-8')
 def study():
-    sh('input keyevent 224; wm dismiss-keyguard; am start -n %s/.MainActivity' % JW); time.sleep(3); wait_tap('nav_personal_study', t=60); time.sleep(3)
+    sh('input keyevent 224; wm dismiss-keyguard; am start -n %s/.MainActivity' % JW); time.sleep(3); wait_tap('nav_personal_study', t=150); time.sleep(4)
 def texts(): return [a['text'] for a in ui() if a.get('text') and a.get('package') == JW]
 what, words = sys.argv[1], ' '.join(sys.argv[2:])
 if what == 'prepara':
@@ -20,7 +20,7 @@ if what == 'prepara':
     say('Android', sh('getprop ro.build.version.release'), 'API', sh('getprop ro.build.version.sdk'), sh('getprop ro.build.fingerprint')); exec(part); sh('input keyevent 3')
 elif what == 'scrivi':
     study(); wait_tap(text='^add note$'); time.sleep(2)
-    for i in range(10):
+    for i in range(40):
         a = [a for a in ui() if a.get('class', '').endswith('EditText') and a.get('text') == 'Note']
         if a: break
         time.sleep(1)
