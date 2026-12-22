@@ -11,7 +11,6 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace JwSync
@@ -400,11 +399,7 @@ namespace JwSync
         }
 
         /// <summary>The address that the phone itself announces on the network, or null.</summary>
-        string FindOnWiFi()
-        {
-            Match m = Regex.Match(adb.Run(20, "mdns", "services"), "adb-" + Regex.Escape(settings["Telefono"]) + "-\\S*\\s+_adb-tls-connect\\S*\\s+(\\d+\\.\\d+\\.\\d+\\.\\d+:\\d+)");
-            return m.Success ? m.Groups[1].Value : null;
-        }
+        string FindOnWiFi() { return Network.Find("_adb-tls-connect._tcp", "adb-" + settings["Telefono"] + "-", 5); }
 
         /// <summary>Lets the phone be reached without the cable. The phone asks its owner whether that is all right on this network.</summary>
         void TurnOnWiFi()
@@ -412,23 +407,22 @@ namespace JwSync
             if (driver == null) return;
             Show(Mood.Working, "Guarda il telefono", "Alla domanda «Consentire il debug wireless su questa rete?» spunta «Consenti sempre su questa rete» e tocca «Consenti».");
             driver.Shell("settings put global adb_wifi_enabled 1");
-            string port = "", address = null;
-            for (DateTime end = DateTime.UtcNow.AddSeconds(90); port.Length < 2 && DateTime.UtcNow < end && !stop; Thread.Sleep(2000))
-                port = driver.Shell("getprop service.adb.tls.port").Trim();
-            string ip = Regex.Match(driver.Shell("ip -f inet addr show wlan0"), "inet (\\d+\\.\\d+\\.\\d+\\.\\d+)").Groups[1].Value;
-            string answer = "";
-            if (port.Length > 1 && ip != "")
-                for (int i = 0; i < 5 && address == null; i++, Thread.Sleep(2000))
-                {
-                    answer = adb.Run(30, "connect", ip + ":" + port);
-                    if (adb.Run(20, "-s", ip + ":" + port, "shell", "echo pronto").Trim() == "pronto") address = ip + ":" + port;
-                }
-            Diary.Write("Wi-Fi: indirizzo '" + ip + "' porta '" + port + "' risposta '" + answer + "' annunciato " + (FindOnWiFi() ?? "no") + " riuscito=" + (address != null));
-            settings["WiFi"] = address != null ? "sì" : "no";
-            if (address != null) Finished();
-            else Show(Mood.Attention, "Per ora serve il cavo", port.Length > 1
-                ? "Il telefono non ha accettato il collegamento con il Wi-Fi. Controlla che telefono e PC siano sulla stessa rete e riprova."
-                : "Il collegamento con il Wi-Fi non è stato attivato sul telefono.", new Choice("Riprova", TurnOnWiFi), new Choice("Continua con il cavo", Finished));
+            string address = null, answer = "";
+            bool connected = false;
+            for (DateTime end = DateTime.UtcNow.AddSeconds(90); !connected && DateTime.UtcNow < end && !stop; Thread.Sleep(1000))
+            {
+                address = FindOnWiFi();
+                if (address == null) continue;
+                answer = adb.Run(30, "connect", address);
+                connected = adb.Run(20, "-s", address, "shell", "echo pronto").Trim() == "pronto";
+            }
+            bool allowed = driver.Shell("settings get global adb_wifi_enabled").Trim() == "1";
+            Diary.Write("Wi-Fi: permesso=" + allowed + " indirizzo=" + (address ?? "nessuno") + " risposta=" + answer + " riuscito=" + connected);
+            settings["WiFi"] = connected ? "sì" : "no";
+            if (connected) Finished();
+            else Show(Mood.Attention, "Per ora serve il cavo", allowed
+                ? "Non riesco a raggiungere il telefono con il Wi-Fi. Controlla che telefono e PC siano sulla stessa rete e riprova."
+                : "Il collegamento con il Wi-Fi non è stato permesso sul telefono.", new Choice("Riprova", TurnOnWiFi), new Choice("Continua con il cavo", Finished));
         }
 
         void Drop()
@@ -445,7 +439,7 @@ namespace JwSync
             PhoneState phone = driver.State;
             long used;
             long.TryParse(settings["Usata"], out used);
-            bool shared = phone.Received > 0, phoneNews = engine.First || phone.Used > used;
+            bool shared = phone.Received > 0, phoneNews = engine.First || phone.Used > used + 5000; // our own visit ends a little after we think
             if (!wanted && !shared && !phoneNews && !pcNews)
             {
                 if (pcMustClose) ShowPcMustClose();
@@ -466,6 +460,7 @@ namespace JwSync
                     return;
                 }
             }
+            Diary.Write("motivo:" + (wanted ? " richiesta" : "") + (shared ? " backup condiviso a mano" : "") + (phoneNews ? " telefono" : "") + (pcNews ? " PC" : ""));
             Synchronize(shared);
         }
 

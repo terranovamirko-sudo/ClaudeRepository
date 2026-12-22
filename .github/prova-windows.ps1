@@ -70,15 +70,14 @@ function Write-Note($title, $text, $tag) {
 }
 Step 'condizioni' {
     $v = Wait-For { Find 'WebView' } 40; $r = $v.Current.BoundingRectangle; "   webview $($r.X) $($r.Y) $($r.Width) $($r.Height)"; Start-Sleep 3
-    Click ($r.X + $r.Width / 2) ($r.Y + $r.Height / 2); Start-Sleep 1
-    $b = Wait-For { 1..10 | ForEach-Object { [W.U]::mouse_event(0x800, 0, 0, -1200, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }; $x = Find 'PrimaryButton'; if ($x.Current.IsEnabled) { $x } } 15
+    $b = Wait-For { Click ($r.X + $r.Width / 2) ($r.Y + $r.Height / 2); 1..10 | ForEach-Object { [W.U]::mouse_event(0x800, 0, 0, -1200, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }; Keys '^{END}'; Start-Sleep -Milliseconds 700; $x = Find 'PrimaryButton'; if ($x -and $x.Current.IsEnabled) { $x } } 25
     if ($b) { Press $b 'Accept'; Start-Sleep 4 } else { Say 'Accept non si attiva' }
     "   finestre: $((Items | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Window' } | ForEach-Object { $_.Current.Name }) -join ' / ')"
 }
 
 # ---- our program ----------------------------------------------------------------------------------
 $repo = "$env:GITHUB_WORKSPACE\jw-library-sync"; $home2 = "$env:LOCALAPPDATA\jw-library-sync"
-Add-Type -Namespace W -Name T -MemberDefinition 'public delegate bool F(IntPtr h, IntPtr l); [DllImport("user32.dll")] public static extern bool EnumWindows(F f, IntPtr l); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder t, int n); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder t, int n); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);' -UsingNamespace System.Runtime.InteropServices
+Add-Type -Namespace W -Name T -MemberDefinition 'public delegate bool F(IntPtr h, IntPtr l); [DllImport("user32.dll")] public static extern bool EnumWindows(F f, IntPtr l); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder t, int n); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder t, int n); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);'
 function Windows { $l = New-Object Collections.ArrayList; [void][W.T]::EnumWindows({ param($h, $x) if ([W.T]::IsWindowVisible($h)) { $t = New-Object Text.StringBuilder 200; $c = New-Object Text.StringBuilder 200; [void][W.T]::GetWindowText($h, $t, 200); [void][W.T]::GetClassName($h, $c, 200); $p = 0; [void][W.T]::GetWindowThreadProcessId($h, [ref]$p); if ("$t") { [void]$l.Add("'$t' [$c] $((Get-Process -Id $p -ErrorAction SilentlyContinue).Name)") } }; $true }, [IntPtr]::Zero); $l }
 function Ours { $A::RootElement.FindAll('Children', $all) | Where-Object { $_.Current.Name -eq 'Sincronizza JW Library' -and $_.Current.ClassName -like 'WindowsForms*' } | Select-Object -First 1 }
 function OurTexts { $v = Ours; if ($v) { (($v.FindAll('Descendants', $all) | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'Text|Button|Hyperlink|CheckBox' } | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join ' / ') -replace "\s+", ' ' } else { '(nessuna finestra)' } }
@@ -98,11 +97,21 @@ Step 'antivirus' {
     try { Get-MpPreference | ForEach-Object { $_.ExclusionPath } | Where-Object { $_ } | ForEach-Object { Remove-MpPreference -ExclusionPath $_ -ErrorAction Stop }; Set-MpPreference -DisableRealtimeMonitoring $false -DisableScriptScanning $false -DisableIOAVProtection $false -DisableBehaviorMonitoring $false -MAPSReporting Advanced -ErrorAction Stop } catch { Say "impostazioni: $_" }
     Start-Sleep 5; $m = Get-MpComputerStatus; Say "Defender: servizio=$($m.AMServiceEnabled) tempo reale=$($m.RealTimeProtectionEnabled) comportamento=$($m.BehaviorMonitorEnabled) script=$($m.IoavProtectionEnabled) firme=$($m.AntivirusSignatureLastUpdated)"
 }
+Step 'telefono annunciato sulla rete' {
+    Say "firewall: $((Get-NetFirewallProfile | ForEach-Object { "$($_.Name)=$($_.Enabled) avvisi=$($_.NotifyOnListen)" }) -join ', ')"; Set-NetFirewallProfile -All -Enabled True
+    Say "regole mDNS: $((Get-NetFirewallRule -DisplayName '*mDNS*' -ErrorAction SilentlyContinue | ForEach-Object { "$($_.DisplayName)/$($_.Profile)/$($_.Enabled)/$($_.Action)" }) -join ', ')"
+    python -m pip install -q zeroconf 2>&1 | Select-Object -Last 1; $py = (Get-Command python).Source; New-NetFirewallRule -DisplayName 'finto telefono' -Direction Inbound -Program $py -Action Allow | Out-Null
+    $ip = (Get-NetIPConfiguration | Where-Object IPv4DefaultGateway | Select-Object -First 1).IPv4Address.IPAddress; Say "indirizzo $ip"
+    $code = "import socket,time`nfrom zeroconf import Zeroconf, ServiceInfo`nz = Zeroconf(interfaces=['$ip'])`nt = '_adb-tls-connect._tcp.local.'`nfor n, p in (('adb-ALTRO999-qwerty', 40001), ('adb-FINTO123-AbCdEf', 41235)): z.register_service(ServiceInfo(t, n + '.' + t, addresses=[socket.inet_aton('$ip')], port=p, server=n + '.local.', properties={'v': 'ADB_SECURE_SERVICE_VERSION'}))`nprint('annunciato', flush=True)`ntime.sleep(120)"
+    Set-Content "$w\annuncia.py" $code -Encoding ASCII; $a1 = Start-Process python -ArgumentList "$w\annuncia.py" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$w\annuncia.txt" -RedirectStandardError "$w\annuncia.err"; Start-Sleep 6; Get-Content "$w\annuncia.txt", "$w\annuncia.err" | Select-Object -Last 5
+    foreach ($n in 1, 2, 3) { $t = Get-Date; $x = [JwSync.Network]::Find('_adb-tls-connect._tcp', 'adb-FINTO123-', 5); Check ($x -eq "${ip}:41235") "trovato '$x' in $([int]((Get-Date) - $t).TotalMilliseconds) ms" }
+    Check ([JwSync.Network]::Find('_adb-tls-connect._tcp', 'adb-NESSUNO-', 3) -eq $null) 'un telefono che non c''e'' non viene trovato'; Stop-Process -Id $a1.Id -Force -ErrorAction SilentlyContinue
+}
 Step 'primo avvio senza telefono' {
     DbState 'prima'; "   finestre prima: $((Windows) -join ' ; ')"
     $t = Get-Date; Start-Process "$repo\avvia.bat"; [void](Wait-For { Ours } 60); Say "finestra dopo $([int]((Get-Date) - $t).TotalMilliseconds) ms"
     Wait-Text 'Collega il telefono con il cavo' 90; "   finestre: $((Windows) -join ' ; ')"
-    "   processi: $((OurProcesses | ForEach-Object { "$($_.ProcessId)" }) -join ',')  adb: $((Get-Process adb -ErrorAction SilentlyContinue | ForEach-Object Path) -join ',')"; Get-ChildItem "$home2\adb" | ForEach-Object { "   $($_.Name) $($_.Length) firma=$((Get-AuthenticodeSignature $_.FullName).Status)" }
+    "   processi: $((OurProcesses | ForEach-Object { "$($_.ProcessId)" }) -join ',')  adb: $((Get-Process adb -ErrorAction SilentlyContinue | ForEach-Object Path) -join ',')"; "   in ascolto sulla rete: $((Get-NetUDPEndpoint -LocalPort 5353 -ErrorAction SilentlyContinue | ForEach-Object { (Get-Process -Id $_.OwningProcess).Name } | Sort-Object -Unique) -join ',') ; adb: $((Get-NetTCPConnection -State Listen | Where-Object { (Get-Process -Id $_.OwningProcess).Name -eq 'adb' } | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort)" }) -join ',')"; Get-ChildItem "$home2\adb" | ForEach-Object { "   $($_.Name) $($_.Length) firma=$((Get-AuthenticodeSignature $_.FullName).Status)" }
     $o = $null; [void](Ours).TryGetCurrentPattern([Windows.Automation.WindowPattern]::Pattern, [ref]$o); $o.Close(); [void](Wait-For { -not (OurProcesses) } 20); Start-Sleep 2
     Check (-not (OurProcesses)) 'chiudendo la finestra prima della configurazione il programma finisce'; Check (-not (Get-Process adb -ErrorAction SilentlyContinue)) 'adb non resta acceso'
 }

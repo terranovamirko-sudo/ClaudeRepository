@@ -38,6 +38,7 @@ namespace JwSync
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
             };
             info.EnvironmentVariables["ANDROID_ADB_SERVER_PORT"] = "5041"; // its own server, apart from the one of other programs
+            info.EnvironmentVariables["ADB_MDNS"] = "0"; // see Network
             return Process.Start(info);
         }
 
