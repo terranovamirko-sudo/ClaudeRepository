@@ -1,5 +1,6 @@
 package jwlsync;
 
+import android.app.ActivityManager;
 import android.app.KeyguardManager;
 import android.app.usage.UsageEvents;
 import android.app.usage.UsageStats;
@@ -68,7 +69,7 @@ public final class Driver {
     private PowerManager.WakeLock awake;
     private volatile boolean busy;
     private final Set<String> open = new HashSet<>(); // JW Library's activities now on the screen
-    private final Set<String> alive = new HashSet<>(); // those that the user can still go back to
+    private final Set<String> told = Collections.synchronizedSet(new HashSet<String>());
     private long eventsUntil, used;
     private long usedWhenTaken; // the value of "used" when a backup shared by hand was taken
     private long pace = 1; // waiting times are multiplied by this on slow test machines
@@ -177,10 +178,12 @@ public final class Driver {
         try {
             for (String now = ""; ; Thread.sleep(now.contains(" screen=0 ") ? 10000 : 3000)) {
                 if (busy) continue;
-                now = state();
-                String news = now.substring(now.indexOf(' '));
-                if (!news.equals(last) && !busy) out.println("state " + now);
-                last = news;
+                try {
+                    now = state();
+                    String news = now.substring(now.indexOf(' '));
+                    if (!news.equals(last) && !busy) out.println("state " + now);
+                    last = news;
+                } catch (RuntimeException e) { tell(e); }
             }
         } catch (InterruptedException ignored) { }
     }
@@ -199,21 +202,42 @@ public final class Driver {
         while (events.hasNextEvent()) {
             events.getNextEvent(e);
             int type = e.getEventType();
-            if (type == 26 || type == 27) { open.clear(); alive.clear(); } // the phone was turned off or on
+            if (type == 26 || type == 27) open.clear(); // the phone was turned off or on
             if (!JW.equals(e.getPackageName()) || e.getTimeStamp() < eventsUntil) continue;
-            if (type == UsageEvents.Event.MOVE_TO_FOREGROUND) { open.add(e.getClassName()); alive.add(e.getClassName()); }
+            if (type == UsageEvents.Event.MOVE_TO_FOREGROUND) open.add(e.getClassName());
             else if (type == UsageEvents.Event.MOVE_TO_BACKGROUND || type == 23 || type == 24) open.remove(e.getClassName()); // paused, stopped, destroyed
             else continue;
-            if (type == 24) alive.remove(e.getClassName());
             used = Math.max(used, e.getTimeStamp());
         }
         eventsUntil = now - 5000; // events can be recorded a little late
         boolean screen = ((PowerManager) context.getSystemService(Context.POWER_SERVICE)).isInteractive();
-        return "now=" + now + " used=" + used + " in-use=" + (open.isEmpty() ? 0 : 1) + " closed=" + (alive.isEmpty() ? 1 : 0)
+        return "now=" + now + " used=" + used + " in-use=" + (open.isEmpty() ? 0 : 1) + " closed=" + (open.isEmpty() && !isRecent() ? 1 : 0)
                 + " screen=" + (screen ? 1 : 0) + " locked=" + (isLocked() ? 1 : 0) + " received=" + RECEIVED.lastModified();
     }
 
-    private boolean isLocked() { return ((KeyguardManager) context.getSystemService(Context.KEYGUARD_SERVICE)).isKeyguardLocked(); }
+    /** Whether JW Library is among the recent apps, so that the user can go back to the page that was open. */
+    private boolean isRecent() {
+        try {
+            for (ActivityManager.RecentTaskInfo task : ((ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE)).getRecentTasks(100, 0))
+                if (task.baseIntent.getComponent() != null && JW.equals(task.baseIntent.getComponent().getPackageName())) return true;
+            return false;
+        } catch (RuntimeException e) { return true; } // not known: be careful
+    }
+
+    private boolean isLocked() {
+        try {
+            return ((KeyguardManager) context.getSystemService(Context.KEYGUARD_SERVICE)).isKeyguardLocked();
+        } catch (RuntimeException e) { // Android 17 does not allow it to the shell
+            tell(e);
+            try {
+                Object windows = Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null);
+                return (Boolean) Class.forName("android.view.IWindowManager").getMethod("isKeyguardLocked").invoke(windows);
+            } catch (ReflectiveOperationException | RuntimeException again) { tell(again); return false; }
+        }
+    }
+
+    /** Writes a problem down the first time that it happens. */
+    private void tell(Throwable e) { if (told.add(String.valueOf(e))) e.printStackTrace(out); }
 
     /** Whether JW Library is on the hidden display. */
     private boolean isHere() {

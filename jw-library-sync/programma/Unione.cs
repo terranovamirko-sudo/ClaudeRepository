@@ -68,7 +68,8 @@ namespace JwSync
                 }
                 return newer.Copy();
             });
-            foreach (Note n in doubles) result.Notes[n.Guid] = n;
+            // It can be there already, and even have been corrected, if the last synchronization was interrupted
+            foreach (Note n in doubles) if (!result.Notes.ContainsKey(n.Guid)) result.Notes[n.Guid] = n;
             Doubled = doubles.Count;
 
             foreach (Note n in result.Notes.Values)

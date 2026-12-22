@@ -49,12 +49,15 @@ class Driver:
         for l in self.p.stdout:
             l = l.decode('utf-8', 'replace').rstrip(); print('      |', l, flush=True)
             if l.startswith(('ok ', 'error ', 'ready ')): self.q.put(l)
-        self.q.put('fine')
+        print(sh('logcat -d -b main,system,crash | grep -iE "AndroidRuntime|lowmemorykiller|oom|killing" | tail -25 | cut -c1-220'), flush=True); self.q.put('fine')
     def answer(self, t):
         try: return self.q.get(timeout=t)
         except queue.Empty: return 'nessuna risposta'
     def ask(self, c, t=150):
-        s = time.time(); self.p.stdin.write((c + '\n').encode()); self.p.stdin.flush(); r = self.answer(t); say(c, '->', r, '(%.0f s)' % (time.time() - s)); return r
+        s = time.time()
+        try: self.p.stdin.write((c + '\n').encode()); self.p.stdin.flush()
+        except OSError as e: say(c, '-> NON VA', e); return 'fine'
+        r = self.answer(t); say(c, '->', r, '(%.0f s)' % (time.time() - s)); return r
     def quit(self):
         try: self.p.stdin.write(b'quit\n'); self.p.stdin.flush(); self.p.wait(10)
         except Exception: self.p.kill()
