@@ -29,7 +29,17 @@ namespace JwSync
         /// <summary>How many notes and highlights of the last synchronization are no longer there.</summary>
         public static int Missing(Archive start, Archive side)
         {
-            return start.Notes.Keys.Count(k => !side.Notes.ContainsKey(k)) + start.Marks.Keys.Count(k => !side.Marks.ContainsKey(k));
+            return start.Notes.Keys.Count(k => !side.Notes.ContainsKey(k))
+                + start.Marks.Values.Count(m => !side.Marks.ContainsKey(m.Guid) && !side.Marks.Values.Any(x => Overlap(x, m))); // made longer or shorter, it counts as being there
+        }
+
+        /// <summary>Whether there are notes older than those of the last synchronization: somebody has restored an old backup.</summary>
+        public static bool WentBack(Archive start, Archive side) { return side.Notes.Values.Any(n => IsOld(start, n)); }
+
+        static bool IsOld(Archive start, Note n)
+        {
+            Note s;
+            return start.Notes.TryGetValue(n.Guid, out s) && n.ModifiedTime < s.ModifiedTime.AddMinutes(-10);
         }
 
         void Run(bool first)
@@ -102,12 +112,7 @@ namespace JwSync
         Dictionary<string, Note> Fresh(Dictionary<string, Note> notes)
         {
             Dictionary<string, Note> fresh = new Dictionary<string, Note>();
-            foreach (Note n in notes.Values)
-            {
-                Note s;
-                bool old = start.Notes.TryGetValue(n.Guid, out s) && n.ModifiedTime < s.ModifiedTime.AddMinutes(-10);
-                fresh[n.Guid] = old ? s : n;
-            }
+            foreach (Note n in notes.Values) fresh[n.Guid] = IsOld(start, n) ? start.Notes[n.Guid] : n;
             return fresh;
         }
 

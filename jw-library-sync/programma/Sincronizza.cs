@@ -157,8 +157,7 @@ namespace JwSync
             foreach (Archive side in new[] { phone, onPc })
             {
                 int missing = Merger.Missing(start, side);
-                bool empty = all > 0 && side.Notes.Count + side.Marks.Count == 0;
-                if (empty || missing >= 10 && missing * 4 > all) throw new QuestionException(side == phone, missing);
+                if (missing >= 10 || missing > 0 && (missing == all || Merger.WentBack(start, side))) throw new QuestionException(side == phone, missing);
             }
         }
 
@@ -176,21 +175,27 @@ namespace JwSync
         {
             string temporary = to + ".nuovo";
             File.Copy(from, temporary, true);
-            if (File.Exists(to)) File.Delete(to);
-            File.Move(temporary, to);
+            if (File.Exists(to)) File.Replace(temporary, to, null); // in one step: there is never a moment without the file
+            else File.Move(temporary, to);
         }
 
         // ---- safety copies --------------------------------------------------------------------------
 
         const string FirstCopy = "Prima della prima sincronizzazione";
 
-        /// <summary>Saves a backup that JW Library can restore. The oldest ones are removed, except the very first.</summary>
+        /// <summary>Saves a backup that JW Library can restore. The oldest ones are removed, except the very first: 60 remain, or fewer if they are large.</summary>
         void Keep(Action<string> save, string side)
         {
             Directory.CreateDirectory(copies);
             string first = Path.Combine(copies, FirstCopy + " - " + side + ".jwlibrary");
             save(File.Exists(first) ? Path.Combine(copies, DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss") + " - " + side + ".jwlibrary") : first);
-            foreach (string old in Directory.GetFiles(copies, "????-??-?? ??.??.?? - *.jwlibrary").OrderByDescending(f => Path.GetFileName(f)).Skip(60)) File.Delete(old);
+            long size = 0;
+            int count = 0;
+            foreach (string old in Directory.GetFiles(copies, "????-??-?? ??.??.?? - *.jwlibrary").OrderByDescending(f => Path.GetFileName(f)))
+            {
+                size += new FileInfo(old).Length;
+                if (++count > 60 || count > 6 && size > 1000000000) File.Delete(old);
+            }
         }
 
         /// <summary>Writes the texts that were replaced to a file that the user can read, and returns its path.</summary>

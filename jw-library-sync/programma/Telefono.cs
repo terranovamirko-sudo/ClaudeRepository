@@ -87,7 +87,8 @@ namespace JwSync
     public sealed class PhoneState
     {
         public long Used, Received;
-        public bool InUse, ScreenOn;
+        /// <summary>InUse: it is on the screen. Closed: not even among the recent apps, so there is no open page to go back to.</summary>
+        public bool InUse, Closed, Locked;
         long now;
         readonly DateTime seen = DateTime.UtcNow;
 
@@ -101,7 +102,7 @@ namespace JwSync
         {
             Dictionary<string, long> v = text.Split(' ').Select(w => w.Split('=')).Where(w => w.Length == 2)
                 .ToDictionary(w => w[0], w => long.Parse(w[1], CultureInfo.InvariantCulture));
-            return new PhoneState { now = v["now"], Used = v["used"], Received = v["received"], InUse = v["in-use"] == 1, ScreenOn = v["screen"] == 1 };
+            return new PhoneState { now = v["now"], Used = v["used"], Received = v["received"], InUse = v["in-use"] == 1, Closed = v["closed"] == 1, Locked = v["locked"] == 1 };
         }
     }
 

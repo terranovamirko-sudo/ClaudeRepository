@@ -40,9 +40,9 @@ def wait_tap(rid=None, text=None, t=30):
     say('non trovato:', rid or text); show(ui()); return False
 
 class Driver:
-    def __init__(self):
+    def __init__(self, without=0):
         apk = sh('pm path ' + HELPER).replace('package:', '')
-        self.p = subprocess.Popen(['adb', '-e', 'shell', 'CLASSPATH=%s app_process / jwlsync.Driver 1' % apk], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.p = subprocess.Popen(['adb', '-e', 'shell', 'CLASSPATH=%s app_process / jwlsync.Driver 1 0 %d' % (apk, without)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.q = queue.Queue(); threading.Thread(target=self.read, daemon=True).start()
         say('driver:', self.answer(40))
     def read(self):
@@ -116,28 +116,43 @@ d = Driver(); r = d.ask('export'); check(r.startswith('ok /'), 'esportazione a t
 if r.startswith('ok /') and os.path.exists('b.jwlibrary'): push('b.jwlibrary'); check(d.ask('restore') == 'ok restored', 'ripristino a telefono bloccato')
 d.ask('close'); time.sleep(2); d.quit(); say(sh('dumpsys power | grep -m1 mWakefulness=')); say(sh('locksettings clear --old 1234')); sh('input keyevent 224; wm dismiss-keyguard; input keyevent 82')
 
-say('--- debug wireless'); time.sleep(3)
-say('wifi:', sh('cmd wifi status | head -4')); sh('settings put global adb_wifi_enabled 1'); time.sleep(5); n = ui(); show(n, 20)
-a = find(n, 'alwaysUse') or find(n, text='sempre|always')
-if a: tap(a); time.sleep(1)
-a = find(ui(), 'button1') or find(ui(), text='^consenti$|^allow$')
-if a: tap(a); time.sleep(4)
-time.sleep(3); say('attivo:', sh('settings get global adb_wifi_enabled'), 'proprieta:', sh('getprop | grep -iE "adb|tls"').replace('\n', ' ; ')); say(sh('dumpsys adb | head -40'))
-def announced():
-    m = re.search(r'(adb-\S+)\s+_adb-tls-connect\S*\s+(\S+):(\d+)', adb('mdns', 'services')); return m and m.groups()
-for i in range(10):
-    w = announced()
-    if w: break
-    time.sleep(2)
-say('annunciato:', w, 'seriale:', sh('getprop ro.serialno'), 'indirizzo:', sh('ip -f inet addr show wlan0 | grep inet'))
-if w:
-    say(adb('forward', 'tcp:16000', 'tcp:' + w[2])); r = adb('connect', '127.0.0.1:16000'); say('connessione:', r); time.sleep(2)
-    say(subprocess.run(['adb', 'devices'], capture_output=True).stdout.decode()); r = subprocess.run(['adb', '-s', '127.0.0.1:16000', 'shell', 'echo ciao'], capture_output=True); check(b'ciao' in r.stdout, 'collegamento senza cavo e senza codice ' + r.stderr.decode())
-    subprocess.run(['adb', 'disconnect', '127.0.0.1:16000'])
-say('esco e torno sulla rete Wi-Fi'); sh('cmd wifi set-wifi-enabled disabled'); time.sleep(6); say('senza rete:', sh('settings get global adb_wifi_enabled')); sh('cmd wifi set-wifi-enabled enabled')
-for i in range(15):
-    time.sleep(3); on = sh('settings get global adb_wifi_enabled')
-    if on == '1' and announced(): break
-n = ui(); a = find(n, 'alertTitle')
-say('dopo il ritorno:', on, announced(), 'domanda:', a and a.get('text')); check(on == '1', 'tornando sulla rete il debug wireless si riaccende da solo')
+def locked(name, without=0, wake=False, on=False):
+    say('=== bloccato,', name); sh('input keyevent 223'); time.sleep(3)
+    if on: sh('input keyevent 224'); time.sleep(2)
+    sh('logcat -c'); d = Driver(without); d.ask('dump', 20); x = sh('dumpsys display | grep -o "displayId [0-9]*, displayGroupId [0-9]*.*Sincronizzazione.*" | head -1; dumpsys display | grep -E "Sincronizzazione" | head -4 | cut -c1-700'); say(x)
+    ids = re.findall(r'(\d+)', sh('cmd display get-displays | grep -i sincronizzazione') or sh('dumpsys window displays | grep -oE "Display: mDisplayId=[0-9]+" | tail -1')); i = ids[0] if ids else '0'; say('schermo', i, sh('cmd display get-displays | grep -i -A2 sincronizzazione | cut -c1-600'))
+    say(sh('cmd activity start-activity --display %s -n %s/.MainActivity' % (i, JW))); time.sleep(4)
+    if wake: say('sveglia:', sh('input -d %s keyevent 224' % i)); time.sleep(3)
+    say('energia:', sh('dumpsys power | grep -iE "wakefulness|group" | head -24'))
+    say('finestre:', sh('dumpsys window displays | grep -iE "mDisplayId=|sleep|keyguard|mCurrentFocus|mFocusedApp|unlocked" | head -40'))
+    say('attivita:', sh('dumpsys activity activities | grep -iE "^Display|keyguard|occlud|ResumedActivity|sleep|jwlibrary.*(t[0-9]+)|mVisibleRequested|state=" | cut -c1-240 | head -60'))
+    r = d.ask('dump', 20); say('registro:', sh('logcat -d | grep -iE "keyguard|SiloContainer|VirtualDisplay|unlock|sleepToken" | cut -c1-220 | tail -25')); d.ask('close'); d.quit()
+if sys.argv[2:] == ['bloccato']:
+    say(sh('locksettings set-pin 1234')); sh('svc power stayon false')
+    locked('come ora'); locked('con sveglia', wake=True); locked('schermo acceso', on=True); locked('senza gruppo proprio', 1 << 11); locked('senza gruppo del dispositivo', 1 << 15); locked('senza nessun gruppo', 1 << 11 | 1 << 15); locked('senza sempre sbloccato', 1 << 12); locked('senza fuoco proprio', 1 << 14)
+else:
+    say('--- debug wireless'); time.sleep(3)
+    say('wifi:', sh('cmd wifi status | head -4')); sh('settings put global adb_wifi_enabled 1'); time.sleep(5); n = ui(); show(n, 20)
+    a = find(n, 'alwaysUse') or find(n, text='sempre|always')
+    if a: tap(a); time.sleep(1)
+    a = find(ui(), 'button1') or find(ui(), text='^consenti$|^allow$')
+    if a: tap(a); time.sleep(4)
+    time.sleep(3); say('attivo:', sh('settings get global adb_wifi_enabled'), 'proprieta:', sh('getprop | grep -iE "adb|tls"').replace('\n', ' ; ')); say(sh('dumpsys adb | head -40'))
+    def announced():
+        m = re.search(r'(adb-\S+)\s+_adb-tls-connect\S*\s+(\S+):(\d+)', adb('mdns', 'services')); return m and m.groups()
+    for i in range(10):
+        w = announced()
+        if w: break
+        time.sleep(2)
+    say('annunciato:', w, 'seriale:', sh('getprop ro.serialno'), 'indirizzo:', sh('ip -f inet addr show wlan0 | grep inet'))
+    if w:
+        say(adb('forward', 'tcp:16000', 'tcp:' + w[2])); r = adb('connect', '127.0.0.1:16000'); say('connessione:', r); time.sleep(2)
+        say(subprocess.run(['adb', 'devices'], capture_output=True).stdout.decode()); r = subprocess.run(['adb', '-s', '127.0.0.1:16000', 'shell', 'echo ciao'], capture_output=True); check(b'ciao' in r.stdout, 'collegamento senza cavo e senza codice ' + r.stderr.decode())
+        subprocess.run(['adb', 'disconnect', '127.0.0.1:16000'])
+    say('esco e torno sulla rete Wi-Fi'); sh('cmd wifi set-wifi-enabled disabled'); time.sleep(6); say('senza rete:', sh('settings get global adb_wifi_enabled')); sh('cmd wifi set-wifi-enabled enabled')
+    for i in range(15):
+        time.sleep(3); on = sh('settings get global adb_wifi_enabled')
+        if on == '1' and announced(): break
+    n = ui(); a = find(n, 'alertTitle')
+    say('dopo il ritorno:', on, announced(), 'domanda:', a and a.get('text')); check(on == '1', 'tornando sulla rete il debug wireless si riaccende da solo')
 say('ESITO:', 'tutto bene' if not fails else 'falliti: ' + '; '.join(fails))

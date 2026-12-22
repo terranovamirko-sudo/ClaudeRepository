@@ -8,6 +8,8 @@ import android.util.SparseArray;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -98,18 +100,27 @@ final class Ui {
         return moved;
     }
 
+    private static final Set<String> HARMLESS = new HashSet<>(Arrays.asList("alertTitle", "message", "button1", "button2", "button3", "terms_of_use_title"));
+
+    /** The structure of a screen, for diagnosis. Texts could be the user's notes or contacts: only those of messages and buttons are shown. */
     static String describe(List<AccessibilityNodeInfo> nodes) {
         StringBuilder out = new StringBuilder();
         for (AccessibilityNodeInfo n : nodes) {
-            String id = n.getViewIdResourceName(), text = String.valueOf(n.getText()), desc = String.valueOf(n.getContentDescription());
-            if (id == null && text.equals("null") && desc.equals("null") && !n.isClickable() && !n.isScrollable()) continue;
+            String id = n.getViewIdResourceName();
+            if (id == null && n.getText() == null && n.getContentDescription() == null && !n.isClickable() && !n.isScrollable()) continue;
+            boolean show = id != null && HARMLESS.contains(id.substring(id.indexOf('/') + 1));
             android.graphics.Rect r = new android.graphics.Rect();
             n.getBoundsInScreen(r);
-            out.append(n.getPackageName()).append(' ').append(n.getClassName()).append(" id=").append(id).append(" t=").append(cut(text)).append(" d=").append(cut(desc))
+            out.append(n.getPackageName()).append(' ').append(n.getClassName()).append(" id=").append(id).append(" t=").append(cut(n.getText(), show)).append(" d=").append(cut(n.getContentDescription(), show))
                .append(n.isClickable() ? " tap" : "").append(n.isScrollable() ? " scroll" : "").append(n.isVisibleToUser() ? "" : " hidden").append(' ').append(r.toShortString()).append('\n');
         }
         return out.toString();
     }
 
-    private static String cut(String s) { s = s.replace('\n', ' '); return s.length() > 60 ? s.substring(0, 60) + "…" : s; }
+    private static String cut(CharSequence text, boolean show) {
+        if (text == null) return "-";
+        if (!show) return "(" + text.length() + ")";
+        String s = text.toString().replace('\n', ' ');
+        return s.length() > 100 ? s.substring(0, 100) + "…" : s;
+    }
 }

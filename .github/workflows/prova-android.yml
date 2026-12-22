@@ -15,7 +15,7 @@ jobs:
       matrix:
         include:
           - { nome: Android 17, img: 'android-37.0;google_apis_playstore;x86_64', lingua: '' }
-          - { nome: Android 17 in italiano, img: 'android-37.0;google_apis;x86_64', lingua: it-IT }
+          - { nome: Android 17 in italiano, img: 'android-37.0;google_apis;x86_64', lingua: it-IT, prova: bloccato }
           - { nome: Android 16, img: 'android-36;google_apis_playstore;x86_64', lingua: '' }
     name: ${{ matrix.nome }}
     env:
@@ -37,4 +37,4 @@ jobs:
           nohup emulator -avd prova -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 5000 -cores 4 > emulator.log 2>&1 &
           sleep 5; pgrep -f qemu-system > /dev/null || { cat emulator.log; exit 1; }
           for i in $(seq 130); do [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 3; done; sleep 15; tail -3 emulator.log
-          python3 .github/prova-android.py jw-library-sync/programma/telefono.apk
+          python3 .github/prova-android.py jw-library-sync/programma/telefono.apk ${{ matrix.prova }}

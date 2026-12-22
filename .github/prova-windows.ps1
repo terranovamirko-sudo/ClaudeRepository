@@ -71,7 +71,7 @@ function Write-Note($title, $text, $tag) {
 Step 'condizioni' {
     $v = Wait-For { Find 'WebView' } 40; $r = $v.Current.BoundingRectangle; "   webview $($r.X) $($r.Y) $($r.Width) $($r.Height)"; Start-Sleep 3
     $b = Wait-For { Click ($r.X + $r.Width / 2) ($r.Y + $r.Height / 2); 1..10 | ForEach-Object { [W.U]::mouse_event(0x800, 0, 0, -1200, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }; Keys '^{END}'; Start-Sleep -Milliseconds 700; $x = Find 'PrimaryButton'; if ($x -and $x.Current.IsEnabled) { $x } } 25
-    if ($b) { Press $b 'Accept'; Start-Sleep 4 } else { Say 'Accept non si attiva' }
+    if ($b) { Press $b 'Accept'; Start-Sleep 4; $x = Wait-For { Find $null 'Decline' } 10; if ($x) { Press $x 'Decline'; Start-Sleep 2 } } else { Say 'Accept non si attiva' }
     "   finestre: $((Items | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Window' } | ForEach-Object { $_.Current.Name }) -join ' / ')"
 }
 
@@ -107,15 +107,20 @@ Step 'telefono annunciato sulla rete' {
     foreach ($n in 1, 2, 3) { $t = Get-Date; $x = [JwSync.Network]::Find('_adb-tls-connect._tcp', 'adb-FINTO123-', 5); Check ($x -eq "${ip}:41235") "trovato '$x' in $([int]((Get-Date) - $t).TotalMilliseconds) ms" }
     Check ([JwSync.Network]::Find('_adb-tls-connect._tcp', 'adb-NESSUNO-', 3) -eq $null) 'un telefono che non c''e'' non viene trovato'; Stop-Process -Id $a1.Id -Force -ErrorAction SilentlyContinue
 }
+Step 'controllo intelligente delle app' {
+    $f = Get-ChildItem C:\Windows\schemas\CodeIntegrity\ExamplePolicies -ErrorAction SilentlyContinue; "   $(($f | ForEach-Object Name) -join ' ')"; $x = $f | Where-Object Name -like 'SmartAppControl*' | Select-Object -First 1
+    if ($x) { ([xml](Get-Content $x.FullName)).SiPolicy.Rules.Rule.Option | ForEach-Object { "   regola: $_" } }
+}
 Step 'primo avvio senza telefono' {
     DbState 'prima'; "   finestre prima: $((Windows) -join ' ; ')"
-    $t = Get-Date; Start-Process "$repo\avvia.bat"; [void](Wait-For { Ours } 60); Say "finestra dopo $([int]((Get-Date) - $t).TotalMilliseconds) ms"
+    $t = Get-Date; Start-Process "$repo\avvia.bat"; $x = Wait-For { Ours } 60; Check $x "finestra dopo $([int]((Get-Date) - $t).TotalMilliseconds) ms"
     Wait-Text 'Collega il telefono con il cavo' 90; "   finestre: $((Windows) -join ' ; ')"
     "   processi: $((OurProcesses | ForEach-Object { "$($_.ProcessId)" }) -join ',')  adb: $((Get-Process adb -ErrorAction SilentlyContinue | ForEach-Object Path) -join ',')"; "   in ascolto sulla rete: $((Get-NetUDPEndpoint -LocalPort 5353 -ErrorAction SilentlyContinue | ForEach-Object { (Get-Process -Id $_.OwningProcess).Name } | Sort-Object -Unique) -join ',') ; adb: $((Get-NetTCPConnection -State Listen | Where-Object { (Get-Process -Id $_.OwningProcess).Name -eq 'adb' } | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort)" }) -join ',')"; Get-ChildItem "$home2\adb" | ForEach-Object { "   $($_.Name) $($_.Length) firma=$((Get-AuthenticodeSignature $_.FullName).Status)" }
-    $o = $null; [void](Ours).TryGetCurrentPattern([Windows.Automation.WindowPattern]::Pattern, [ref]$o); $o.Close(); [void](Wait-For { -not (OurProcesses) } 20); Start-Sleep 2
+    $o = $null; $x = Ours; if ($x) { [void]$x.TryGetCurrentPattern([Windows.Automation.WindowPattern]::Pattern, [ref]$o); $o.Close() }; [void](Wait-For { -not (OurProcesses) } 20); Start-Sleep 2
     Check (-not (OurProcesses)) 'chiudendo la finestra prima della configurazione il programma finisce'; Check (-not (Get-Process adb -ErrorAction SilentlyContinue)) 'adb non resta acceso'
 }
 Step 'prima sincronizzazione con JW Library aperta' {
+    OurProcesses | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; Get-Process adb -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
     New-Item -ItemType Directory C:\finto -Force | Out-Null; Add-Type -Path "$env:GITHUB_WORKSPACE\.github\finto-telefono.cs" -OutputAssembly C:\finto\adb.exe -OutputType ConsoleApplication; Copy-Item C:\finto\adb.exe "$home2\adb\adb.exe" -Force
     [JwSync.Package]::Make($db, 'C:\finto\lavoro', 'C:\finto\telefono.jwlibrary', 'Samsung_SM-F971B'); Phone-Note 'Nota dal telefono 1'; Write-Note 'Nota del PC 1' 'scritta sul PC' $null; New-Item C:\finto\collegato -Force | Out-Null
     "   PC: $(Titles $db)   telefono: $(PhoneTitles)"; Start-Process "$repo\avvia.bat"

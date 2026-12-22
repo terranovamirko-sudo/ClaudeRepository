@@ -334,7 +334,11 @@ namespace JwSync
         void ReopenPcApp()
         {
             Show(Mood.Working, "Chiudo e riapro JW Library", "Un momento…");
-            if (pc.Close()) { UpdatePc(); pc.Open(); }
+            if (pc.Close())
+            {
+                UpdatePc();
+                try { pc.Open(); } catch (Win32Exception e) { Diary.Write("JW Library non si è riaperta: " + e.Message); }
+            }
             else Show(Mood.Attention, "JW Library non si chiude", "Chiudila tu sul PC: poi ricevo le novità da solo.");
         }
 
@@ -439,7 +443,8 @@ namespace JwSync
             PhoneState phone = driver.State;
             long used;
             long.TryParse(settings["Usata"], out used);
-            bool shared = phone.Received > 0, phoneNews = engine.First || phone.Used > used + 5000; // our own visit ends a little after we think
+            // A backup that the user has shared by hand is good only if they left JW Library right after: later they may have written more
+            bool shared = phone.Received > 0 && phone.Used < phone.Received + 30000, phoneNews = engine.First || phone.Used > used + 5000; // our own visit ends a little after we think
             if (!wanted && !shared && !phoneNews && !pcNews)
             {
                 if (pcMustClose) ShowPcMustClose();
@@ -448,12 +453,18 @@ namespace JwSync
             }
             if (phone.InUse)
             {
-                Show(Mood.Good, "JW Library è aperta sul telefono", "Sincronizzo appena la chiudi.");
+                Show(Mood.Good, "JW Library è aperta sul telefono", "Sincronizzo dopo che l'hai chiusa.");
+                return;
+            }
+            if (phone.Locked && settings["Bloccato"] == "no")
+            {
+                Show(Mood.Good, "Ci sono novità", "Il telefono è bloccato: sincronizzo appena lo sblocchi.");
                 return;
             }
             if (!wanted)
             {
-                if (phone.Idle < TimeSpan.FromSeconds(20)) return; // maybe they are only switching apps
+                // Synchronizing closes the page that was open there: give the user the time to come back to it
+                if (phone.Idle < TimeSpan.FromSeconds(phone.Closed || shared ? 5 : 60)) return;
                 if (!shared && !phoneNews && (DateTime.UtcNow - pcChanged < TimeSpan.FromSeconds(30) || pc.IsOpen && DateTime.UtcNow - lastSync < TimeSpan.FromMinutes(3)))
                 {
                     Show(Mood.Good, "Novità dal PC", "Le mando al telefono fra poco, quando hai finito di scrivere.");
@@ -475,8 +486,9 @@ namespace JwSync
             catch (QuestionException q) { Ask(q); return; }
             catch (PhoneException e)
             {
-                if (e.Code != "in-use") throw;
-                Diary.Write("rimandata: JW Library è stata aperta sul telefono");
+                if (e.Code != "in-use" && e.Code != "locked") throw;
+                if (e.Code == "locked") settings["Bloccato"] = "no";
+                Diary.Write("rimandata: " + e.Code);
                 return;
             }
             wanted = false;
@@ -525,9 +537,9 @@ namespace JwSync
         {
             Diary.Write("domanda: " + q.Message + (q.OnPhone ? " sul telefono" : " sul PC"));
             asking = true;
-            Show(Mood.Attention, (q.OnPhone ? "Sul telefono" : "Sul PC") + (q.Missing == 1 ? " manca una nota" : " mancano " + q.Missing + " note o evidenziazioni"),
-                "L'ultima volta c'erano ancora. Le hai cancellate tu?", true,
-                new Choice(q.OnPhone ? "Sì, toglile anche dal PC" : "Sì, toglile anche dal telefono", () => Answer(true)), new Choice("No, rimettile", () => Answer(false)));
+            Show(Mood.Attention, (q.OnPhone ? "Sul telefono" : "Sul PC") + (q.Missing == 1 ? " manca una nota o evidenziazione" : " mancano " + q.Missing + " note o evidenziazioni"),
+                q.Missing == 1 ? "L'ultima volta c'era ancora. L'hai cancellata tu?" : "L'ultima volta c'erano ancora. Le hai cancellate tu?", true,
+                new Choice((q.Missing == 1 ? "Sì, toglila" : "Sì, toglile") + (q.OnPhone ? " anche dal PC" : " anche dal telefono"), () => Answer(true)), new Choice(q.Missing == 1 ? "No, rimettila" : "No, rimettile", () => Answer(false)));
         }
 
         void Answer(bool deletedOnPurpose)
@@ -545,7 +557,7 @@ namespace JwSync
             Drop(); // start again from a clean connection
             PhoneException phone = e as PhoneException;
             SqliteException database = e as SqliteException;
-            bool passing = phone != null && (phone.Code == "gone" || phone.Code == "slow") || database != null && database.Busy;
+            bool passing = phone != null && (phone.Code == "gone" || phone.Code == "slow" || phone.Code == "moved") || database != null && database.Busy;
             if (passing && failures < 4) { restUntil = DateTime.UtcNow.AddSeconds(5); return; }
             int minutes = Math.Min(failures * failures, 60);
             restUntil = DateTime.UtcNow.AddMinutes(minutes);
@@ -561,6 +573,7 @@ namespace JwSync
                 case "no-app": return "Su questo telefono non trovo JW Library.";
                 case "no-helper": return "Il telefono non ha accettato la piccola app che serve per collegarsi. Se compare una domanda sul telefono, scegli di installarla.";
                 case "gone": case "slow": case "copy": return "Il collegamento con il telefono si è interrotto.";
+                case "no-share": return "Il telefono non mi ha mostrato «Sincronizza con il PC» fra le app con cui condividere. Fallo tu: in JW Library apri Studio personale, tocca il simbolo del backup, poi «Crea un backup» e scegli «Sincronizza con il PC». Infine chiudi subito JW Library: al resto penso io.";
                 case "refused": case "failed": return "JW Library sul telefono non ha accettato le note unite.";
                 default: return "JW Library sul telefono non ha risposto come mi aspettavo (" + phone.Code + "). Aprila sul telefono, chiudi eventuali messaggi e riprova. Se succede ancora, il motivo è nel diario.";
             }

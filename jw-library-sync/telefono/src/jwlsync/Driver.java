@@ -1,5 +1,6 @@
 package jwlsync;
 
+import android.app.KeyguardManager;
 import android.app.usage.UsageEvents;
 import android.app.usage.UsageStats;
 import android.app.usage.UsageStatsManager;
@@ -40,7 +41,7 @@ import java.util.Set;
  *
  * It reads one command per line and answers with one line that starts with "ok" or "error". In
  * between it can write "step ..." and the contents of the hidden display, for diagnosis, and it
- * writes "state ..." whenever JW Library is opened or left, or the screen goes on or off.
+ * writes "state ..." whenever JW Library is opened or left, or the phone is locked or unlocked.
  */
 public final class Driver {
     private static final String JW = "org.jw.jwlibrary.mobile";
@@ -67,9 +68,12 @@ public final class Driver {
     private PowerManager.WakeLock awake;
     private volatile boolean busy;
     private final Set<String> open = new HashSet<>(); // JW Library's activities now on the screen
+    private final Set<String> alive = new HashSet<>(); // those that the user can still go back to
     private long eventsUntil, used;
+    private long usedWhenTaken; // the value of "used" when a backup shared by hand was taken
     private long pace = 1; // waiting times are multiplied by this on slow test machines
     private long hold = 0; // for tests: wait this long before confirming a restore
+    private int without = 0; // for tests: display flags to leave out
 
     private Driver(PrintStream out) throws Exception {
         this.out = out;
@@ -83,6 +87,7 @@ public final class Driver {
         final Driver driver = new Driver(out);
         if (args.length > 0) driver.pace = Long.parseLong(args[0]);
         if (args.length > 1) driver.hold = Long.parseLong(args[1]);
+        if (args.length > 2) driver.without = Integer.parseInt(args[2]);
         out.println("ready android=" + Build.VERSION.SDK_INT + " model=" + Build.MODEL);
         Thread watcher = new Thread() { @Override public void run() { driver.watch(); } };
         watcher.setDaemon(true);
@@ -114,7 +119,7 @@ public final class Driver {
         switch (command) {
             case "state": return state();
             case "export": return export();
-            case "received": return received();
+            case "received": state(); usedWhenTaken = used; return received();
             case "restore": return restore();
             case "close": close(); return "closed";
             case "dump": open(); out.print(Ui.describe(ui.nodes(displayId()))); return "dump";
@@ -148,7 +153,7 @@ public final class Driver {
                 | 1 << 15; // DEVICE_DISPLAY_GROUP
         Constructor<DisplayManager> constructor = DisplayManager.class.getDeclaredConstructor(Context.class);
         constructor.setAccessible(true);
-        display = constructor.newInstance(context).createVirtualDisplay("Sincronizzazione", WIDTH, HEIGHT, DPI, reader.getSurface(), flags);
+        display = constructor.newInstance(context).createVirtualDisplay("Sincronizzazione", WIDTH, HEIGHT, DPI, reader.getSurface(), flags & ~without);
         if (display == null) throw new Stop("no-display", "createVirtualDisplay returned null");
         ui = new Ui();
     }
@@ -170,9 +175,9 @@ public final class Driver {
     private void watch() {
         String last = "";
         try {
-            for (; ; Thread.sleep(3000)) {
+            for (String now = ""; ; Thread.sleep(now.contains(" screen=0 ") ? 10000 : 3000)) {
                 if (busy) continue;
-                String now = state();
+                now = state();
                 String news = now.substring(now.indexOf(' '));
                 if (!news.equals(last) && !busy) out.println("state " + now);
                 last = news;
@@ -194,16 +199,26 @@ public final class Driver {
         while (events.hasNextEvent()) {
             events.getNextEvent(e);
             int type = e.getEventType();
-            if (type == 26 || type == 27) open.clear(); // the phone was turned off or on
+            if (type == 26 || type == 27) { open.clear(); alive.clear(); } // the phone was turned off or on
             if (!JW.equals(e.getPackageName()) || e.getTimeStamp() < eventsUntil) continue;
-            if (type == UsageEvents.Event.MOVE_TO_FOREGROUND) open.add(e.getClassName());
+            if (type == UsageEvents.Event.MOVE_TO_FOREGROUND) { open.add(e.getClassName()); alive.add(e.getClassName()); }
             else if (type == UsageEvents.Event.MOVE_TO_BACKGROUND || type == 23 || type == 24) open.remove(e.getClassName()); // paused, stopped, destroyed
             else continue;
+            if (type == 24) alive.remove(e.getClassName());
             used = Math.max(used, e.getTimeStamp());
         }
         eventsUntil = now - 5000; // events can be recorded a little late
         boolean screen = ((PowerManager) context.getSystemService(Context.POWER_SERVICE)).isInteractive();
-        return "now=" + now + " used=" + used + " in-use=" + (open.isEmpty() ? 0 : 1) + " screen=" + (screen ? 1 : 0) + " received=" + RECEIVED.lastModified();
+        return "now=" + now + " used=" + used + " in-use=" + (open.isEmpty() ? 0 : 1) + " closed=" + (alive.isEmpty() ? 1 : 0)
+                + " screen=" + (screen ? 1 : 0) + " locked=" + (isLocked() ? 1 : 0) + " received=" + RECEIVED.lastModified();
+    }
+
+    private boolean isLocked() { return ((KeyguardManager) context.getSystemService(Context.KEYGUARD_SERVICE)).isKeyguardLocked(); }
+
+    /** Whether JW Library is on the hidden display. */
+    private boolean isHere() {
+        for (AccessibilityNodeInfo n : ui.nodes(displayId())) if (n.getPackageName() != null && JW.contentEquals(n.getPackageName())) return true;
+        return false;
     }
 
     private void leaveUserAlone() throws Exception {
@@ -226,7 +241,8 @@ public final class Driver {
         Set<String> create = texts("action_backup_create"), label = Collections.singleton(HELPER_LABEL);
         launch();
         AccessibilityNodeInfo item, found;
-        long known = System.currentTimeMillis();
+        long begin = System.currentTimeMillis(), known = begin;
+        boolean seen = false;
         for (long end = deadline(45); ; ) {
             List<AccessibilityNodeInfo> nodes = look();
             if ((item = Ui.byText(nodes, JW, create)) != null) break;
@@ -238,6 +254,8 @@ public final class Driver {
                 known = System.currentTimeMillis();
             }
             if (found != null) known = System.currentTimeMillis();
+            if (!nodes.isEmpty()) seen = true;
+            else if (!seen && isLocked() && System.currentTimeMillis() - begin > 12000 * pace) throw new Stop("locked", "a locked phone does not show the app");
             next(end, "no-menu", "the backup command was not found");
         }
         tap("create", item);
@@ -260,10 +278,15 @@ public final class Driver {
 
     /** Makes the app replace its data with the archive that the PC has put in the RETURN folder. */
     private String restore() throws Exception {
-        if (display == null) leaveUserAlone();
-        open();
         Set<String> done = texts("message_restore_successful"), failed = texts("message_restore_failed");
-        look();
+        if (display == null) { // the backup was shared by hand
+            leaveUserAlone();
+            if (used != usedWhenTaken) throw new Stop("moved", "JW Library was used after the backup");
+            open();
+        } else { // the app must still be here: if the user has opened it in the meantime there may be a new note
+            look();
+            for (long end = deadline(8); !isHere(); look()) next(end, "moved", "JW Library is no longer on the hidden display");
+        }
         step("open " + sh("cmd", "activity", "start-activity", "--display", "" + displayId(), "-a", Intent.ACTION_VIEW,
                 "-d", "file://" + RETURN, "-t", "application/octet-stream", "-n", JW + "/.activity.SiloContainer").replace('\n', ' '));
         AccessibilityNodeInfo found;
