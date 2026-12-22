@@ -153,7 +153,9 @@ namespace JwSync
     /// <summary>A conversation with our helper on the phone (telefono/src/jwlsync/Driver.java).</summary>
     public sealed class Driver : IPhone, IDisposable
     {
-        public const string Package = "jwlsync.helper", Version = "1", JwLibrary = "org.jw.jwlibrary.mobile";
+        /// <summary>To be raised together with versionName in telefono/AndroidManifest.xml, otherwise phones keep the helper they have.</summary>
+        const string Version = "1";
+        public const string Package = "jwlsync.helper", JwLibrary = "org.jw.jwlibrary.mobile";
         const string Return = "/sdcard/Android/data/" + JwLibrary + "/files/sincronizza/ritorno.jwlibrary";
 
         readonly Adb adb;
@@ -242,12 +244,20 @@ namespace JwSync
             if (!result.Contains("1 file " + (verb == "pull" ? "pulled" : "pushed"))) throw new PhoneException("copy", result);
         }
 
+        /// <summary>Writes plain bytes: where Windows is set to UTF-8, a text writer would put invisible ones before the first command.</summary>
+        void Send(string command)
+        {
+            byte[] line = Encoding.ASCII.GetBytes(command + "\n");
+            process.StandardInput.BaseStream.Write(line, 0, line.Length);
+            process.StandardInput.BaseStream.Flush();
+        }
+
         public string Ask(string command, int seconds)
         {
             string old;
             while (answers.TryTake(out old)) { }
             Note("> " + command);
-            try { process.StandardInput.Write(command + "\n"); process.StandardInput.Flush(); }
+            try { Send(command); }
             catch (IOException) { throw new PhoneException("gone", "il telefono si è scollegato"); }
             string answer = Next(seconds * Pace);
             if (answer.StartsWith("ok ")) return answer.Substring(3);
@@ -283,7 +293,7 @@ namespace JwSync
 
         public void Dispose()
         {
-            try { process.StandardInput.Write("quit\n"); process.StandardInput.Close(); } catch (Exception) { }
+            try { Send("quit"); process.StandardInput.Close(); } catch (Exception) { }
             if (!process.WaitForExit(4000)) try { process.Kill(); } catch (InvalidOperationException) { }
             process.Dispose();
         }

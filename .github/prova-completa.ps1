@@ -19,10 +19,20 @@ Step 'antivirus' {
     Start-Sleep 5; $m = Get-MpComputerStatus; Say "Defender: servizio=$($m.AMServiceEnabled) tempo reale=$($m.RealTimeProtectionEnabled) comportamento=$($m.BehaviorMonitorEnabled) script=$($m.IoavProtectionEnabled) firme=$($m.AntivirusSignatureLastUpdated)"
 }
 Add-MpPreference -ExclusionPath $env:ANDROID_HOME, "$env:RUNNER_TEMP\avd" -ErrorAction SilentlyContinue # the pretend phone is not part of the test
+Step 'cartella con spazi e accenti, console UTF-8' {
+    New-Item HKCU:\Console -ErrorAction SilentlyContinue | Out-Null; Set-ItemProperty HKCU:\Console CodePage 65001 -Type DWord
+    New-Item -ItemType Directory 'C:\Prova è così' -Force | Out-Null; $script:repo = 'C:\Prova è così\JW Library sync'; Copy-Item "$env:GITHUB_WORKSPACE\jw-library-sync" $script:repo -Recurse
+    Start-Process powershell.exe -WindowStyle Hidden -Wait -ArgumentList '-NoProfile -Command "[Console]::InputEncoding.WebName | Out-File C:\codifica.txt"'; "   console nuove: $(Get-Content C:\codifica.txt)  $script:repo"
+}
 Step 'le prime due note' { PC-Note 'Scritta sul PC'; Phone scrivi Scritta sul telefono }
 Step 'prima sincronizzazione' {
     Start-Process "$repo\avvia.bat"; Wait-Text 'Trovato:' 150; $n = @(Diary).Count; OurButton 'Inizia'; Wait-Sync $n 300; Start-Sleep 3; Say (OurTexts); Check ((Notes) -like '*Scritta sul telefono*' -and (Notes) -like '*Scritta sul PC*') "sul PC: $(Notes)"; Phone mostra Scritta sul PC
     Start-JW; Nav 'Personal Study'; $p = Page; Check ($p -like '*Scritta sul telefono*' -and $p -like '*Scritta sul PC*') "JW Library mostra: $p"; Press (Find 'Close') 'Close'; Start-Sleep 90
+}
+Step 'file con accenti' {
+    $tool = New-Object JwSync.Adb "$home2\adb\adb.exe"; $serial = ($tool.Devices() | Select-Object -First 1).Serial; $f = 'C:\Prova è così\perché no.txt'; [IO.File]::WriteAllText($f, 'perché è così')
+    "   $($tool.Run(60, [string[]]('-s', $serial, 'push', $f, '/data/local/tmp/prova.txt')))"; "   $($tool.Run(60, [string[]]('-s', $serial, 'pull', '/data/local/tmp/prova.txt', 'C:\Prova è così\tornato però.txt')))"
+    Check ((Get-Content 'C:\Prova è così\tornato però.txt' -Encoding UTF8) -eq 'perché è così') 'file con accenti avanti e indietro'
 }
 Step 'dal telefono' { $n = @(Diary).Count; Phone scrivi Seconda dal telefono; Wait-Sync $n 240; Check ((Notes) -like '*Seconda dal telefono*') "sul PC: $(Notes)" }
 Step 'dal PC' { $n = @(Diary).Count; PC-Note 'Seconda dal PC'; Wait-Sync $n 240; Start-Sleep 4; Phone mostra Seconda dal PC; Start-Sleep 80 }

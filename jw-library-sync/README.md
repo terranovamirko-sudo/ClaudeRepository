@@ -49,7 +49,7 @@ Usa JW Library come sempre. Il programma parte insieme a Windows e resta vicino 
 
 ## Tornare a una copia vecchia
 
-Prima di cambiare qualcosa il programma salva una copia di sicurezza in Documenti, nella cartella **JW Library - copie di sicurezza**. Tiene le ultime 60 e, per sempre, quelle di prima della prima sincronizzazione.
+Prima di cambiare qualcosa il programma salva una copia di sicurezza in Documenti, nella cartella **JW Library - copie di sicurezza**. Tiene le ultime, fino a 60, e per sempre quelle di prima della prima sincronizzazione.
 
 1. Sul PC apri JW Library → **Ricerche → Backup e ripristino → Ripristina un backup** e scegli la copia.
 2. Aspetta qualche minuto. Se il programma ti fa una domanda, rispondi **Sì**: la copia passa anche sul telefono.
@@ -60,6 +60,7 @@ Prima di cambiare qualcosa il programma salva una copia di sicurezza in Document
 - **Con il Wi-Fi non lo trova più.** Collega il cavo per un momento e premi di nuovo **Usa il Wi-Fi**.
 - **Dice che il telefono non mostra «Sincronizza con il PC».** Sul telefono apri JW Library → **Ricerche → Backup e ripristino → Crea backup** e scegli **Sincronizza con il PC**. Poi lascia chiusa JW Library: al resto pensa il programma.
 - **Un'app della banca non si apre.** Alcune non vogliono il **Debug USB** attivo: spegnilo quando ti serve, poi riaccendilo.
+- **Sul telefono JW Library chiede di accettare le condizioni d'uso.** Aprila e accettale: finché non lo fai la sincronizzazione aspetta.
 - **Altro.** Il motivo è nel **Diario**, in basso nella finestra. Non contiene le tue note.
 
 ## Sicurezza

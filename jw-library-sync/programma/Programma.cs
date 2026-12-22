@@ -585,7 +585,8 @@ namespace JwSync
             if (passing && failures < 4) { restUntil = DateTime.UtcNow.AddSeconds(5); return; }
             int minutes = Math.Min(failures * failures, 60);
             restUntil = DateTime.UtcNow.AddMinutes(minutes);
-            Show(Mood.Problem, "Non ci sono riuscito", Explain(e, phone) + "\n\nLe note sono al sicuro. Riprovo tra " + (minutes == 1 ? "un minuto." : minutes + " minuti."), failures == 3, new Choice("Riprova adesso", SyncNow));
+            Show(Mood.Problem, "Non ci sono riuscito", Explain(e, phone) + "\n\nLe note sono al sicuro. Riprovo tra " + (minutes == 1 ? "un minuto." : minutes + " minuti."),
+                failures == (phone != null && phone.Code == "terms" ? 1 : 3), new Choice("Riprova adesso", SyncNow)); // the terms wait for the user, other problems often pass
         }
 
         static string Explain(Exception e, PhoneException phone)
