@@ -1,7 +1,6 @@
 package jwlsync;
 
 import android.app.ActivityManager;
-import android.app.KeyguardManager;
 import android.app.usage.UsageEvents;
 import android.app.usage.UsageStats;
 import android.app.usage.UsageStatsManager;
@@ -19,6 +18,8 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.ServiceManager;
+import android.view.IWindowManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -153,7 +154,7 @@ public final class Driver {
                 | 1 << 13; // TOUCH_FEEDBACK_DISABLED
         if (Build.VERSION.SDK_INT >= 34) flags |= 1 << 14 // OWN_FOCUS: do not take the keyboard away from the phone's screen
                 | 1 << 15; // DEVICE_DISPLAY_GROUP
-        if (Build.VERSION.SDK_INT >= 37 && (isLocked() || always)) try {
+        if (isAsleep() || always) try {
             companion = new Companion(context);
             display = companion.createDisplay("Sincronizzazione", WIDTH, HEIGHT, DPI, reader.getSurface(), flags & ~(1 << 11)); // it is in the group of its device
             step("always unlocked display");
@@ -219,9 +220,8 @@ public final class Driver {
             used = Math.max(used, e.getTimeStamp());
         }
         eventsUntil = now - 5000; // events can be recorded a little late
-        boolean screen = ((PowerManager) context.getSystemService(Context.POWER_SERVICE)).isInteractive();
         return "now=" + now + " used=" + used + " in-use=" + (open.isEmpty() ? 0 : 1) + " closed=" + (open.isEmpty() && !isRecent() ? 1 : 0)
-                + " screen=" + (screen ? 1 : 0) + " locked=" + (isLocked() ? 1 : 0) + " received=" + RECEIVED.lastModified();
+                + " screen=" + (isOn() ? 1 : 0) + " locked=" + (isLocked() ? 1 : 0) + " received=" + RECEIVED.lastModified();
     }
 
     /** Whether JW Library is among the recent apps, so that the user can go back to the page that was open. */
@@ -233,17 +233,16 @@ public final class Driver {
         } catch (RuntimeException e) { return true; } // not known: be careful
     }
 
+    /** Whether the lock screen is there. (KeyguardManager would say it too, but since Android 17 only apps can use it.) */
     private boolean isLocked() {
-        try {
-            return ((KeyguardManager) context.getSystemService(Context.KEYGUARD_SERVICE)).isKeyguardLocked();
-        } catch (RuntimeException e) { // Android 17 does not allow it to the shell
-            tell(e);
-            try {
-                Object windows = Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null);
-                return (Boolean) Class.forName("android.view.IWindowManager").getMethod("isKeyguardLocked").invoke(windows);
-            } catch (ReflectiveOperationException | RuntimeException again) { tell(again); return false; }
-        }
+        try { return IWindowManager.Stub.asInterface(ServiceManager.getService("window")).isKeyguardLocked(); }
+        catch (Exception | LinkageError e) { tell(e); return !isOn(); }
     }
+
+    private boolean isOn() { return ((PowerManager) context.getSystemService(Context.POWER_SERVICE)).isInteractive(); }
+
+    /** Whether an ordinary hidden display would sleep, together with the phone. */
+    private boolean isAsleep() { return Build.VERSION.SDK_INT >= 37 && (!isOn() || isLocked()); }
 
     /** Writes a problem down the first time that it happens. */
     private void tell(Throwable e) { if (told.add(String.valueOf(e))) e.printStackTrace(out); }
@@ -288,7 +287,7 @@ public final class Driver {
             }
             if (found != null) known = System.currentTimeMillis();
             if (!nodes.isEmpty()) seen = true;
-            else if (!seen && isLocked() && System.currentTimeMillis() - begin > 12000 * pace) throw new Stop("locked", "a locked phone does not show the app");
+            else if (!seen && isAsleep() && System.currentTimeMillis() - begin > 12000 * pace) throw new Stop("locked", "this phone does not show the app while it is locked");
             next(end, "no-menu", "the backup command was not found");
         }
         tap("create", item);
@@ -390,8 +389,7 @@ public final class Driver {
     private void next(long end, String code, String message) throws Exception {
         if (System.currentTimeMillis() > end) {
             out.print(Ui.describe(ui.nodes(displayId())));
-            boolean asleep = Build.VERSION.SDK_INT >= 37 && companion == null && isLocked(); // the phone was locked in the meantime
-            throw new Stop(asleep ? "moved" : code, message);
+            throw new Stop(companion == null && isAsleep() ? "moved" : code, message); // moved: the phone was locked in the meantime
         }
         Thread.sleep(250);
     }

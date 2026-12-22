@@ -113,12 +113,6 @@ if r.startswith('ok /'):
     if r.startswith('ok /'): pull(r, 'c.jwlibrary'); v = notes('c.jwlibrary'); say('note:', v); check(any(x[0] == 'Nota dal PC' for x in v[1]), 'la nota del PC e\' sul telefono')
 d.ask('close'); time.sleep(3); d.ask('state'); d.quit()
 
-say('--- telefono bloccato con un codice e schermo spento')
-say(sh('locksettings set-pin 1234')); sh('svc power stayon false; input keyevent 223'); time.sleep(6); say(sh('dumpsys power | grep -m1 mWakefulness=; dumpsys window | grep -m1 -E "mDreamingLockscreen|isKeyguardShowing"'))
-d = Driver(); r = d.ask('export'); check(r.startswith('ok /'), 'esportazione a telefono bloccato')
-if r.startswith('ok /') and os.path.exists('b.jwlibrary'): push('b.jwlibrary'); check(d.ask('restore') == 'ok restored', 'ripristino a telefono bloccato')
-d.ask('close'); time.sleep(2); d.quit(); say(sh('dumpsys power | grep -m1 mWakefulness=')); say(sh('locksettings clear --old 1234')); sh('input keyevent 224; wm dismiss-keyguard; input keyevent 82')
-
 def look(d, name): # why the app is not visible
     print(sh('dumpsys display | grep -E "Sincronizzazione" | head -4 | cut -c1-900'))
     say('energia:', sh('dumpsys power | grep -iE "wakefulness|group" | head -24'))
@@ -133,10 +127,13 @@ def whole(name, always=0):
         if r.startswith('ok /'): pull(r, 'z.jwlibrary'); check(any(x[0] == title for x in notes('z.jwlibrary')[1]), name + ': la nota e\' sul telefono')
     else: look(d, name)
     d.ask('close'); d.quit(); say('associazioni rimaste:', sh('cmd companiondevice list 0') or 'nessuna')
+say('--- telefono bloccato con un codice e schermo spento')
+def lock(): say(sh('locksettings set-pin 1234')); sh('svc power stayon false; input keyevent 223'); time.sleep(5)
+def unlock(): say(sh('locksettings clear --old 1234')); sh('input keyevent 224; wm dismiss-keyguard; input keyevent 82'); time.sleep(3)
+lock(); whole('bloccato e spento'); sh('input keyevent 224'); time.sleep(2); whole('bloccato e acceso'); unlock()
 if sys.argv[2:] == ['bloccato']:
-    say(sh('cmd companiondevice 2>&1 | head -30')); whole('sbloccato, schermo sempre sbloccato', 1)
-    say(sh('locksettings set-pin 1234')); sh('svc power stayon false; input keyevent 223'); time.sleep(5); whole('bloccato e spento')
-    sh('input keyevent 224'); time.sleep(2); whole('bloccato e acceso')
+    print(sh('cmd companiondevice 2>&1 | head -24')); whole('sbloccato, schermo sempre sbloccato', 1)
+    say('--- si blocca durante il lavoro'); d = Driver(); d.ask('dump', 20); lock(); d.ask('export'); d.ask('close'); time.sleep(3); d.ask('state'); r = d.ask('export'); check(r.startswith('ok /'), 'secondo tentativo, ora bloccato'); d.ask('close'); d.quit(); unlock()
 else:
     say('--- debug wireless'); time.sleep(3)
     say('wifi:', sh('cmd wifi status | head -4')); sh('settings put global adb_wifi_enabled 1'); time.sleep(5); n = ui(); show(n, 20)
@@ -162,4 +159,14 @@ else:
         if on == '1' and announced(): break
     n = ui(); a = find(n, 'alertTitle')
     say('dopo il ritorno:', on, announced(), 'domanda:', a and a.get('text')); check(on == '1', 'tornando sulla rete il debug wireless si riaccende da solo')
+if sys.argv[2:] != ['bloccato']:
+    say('--- riavvio'); adb('reboot'); time.sleep(20)
+    for i in range(60):
+        if sh('getprop sys.boot_completed', 8) == '1': break
+        time.sleep(3)
+    time.sleep(20); say('riavviato:', sh('getprop sys.boot_completed'), 'attivo:', sh('settings get global adb_wifi_enabled'))
+    for i in range(15):
+        if announced(): break
+        time.sleep(3)
+    say('dopo il riavvio:', sh('settings get global adb_wifi_enabled'), announced()); check(bool(announced()), 'dopo un riavvio il debug wireless si riaccende da solo')
 say('ESITO:', 'tutto bene' if not fails else 'falliti: ' + '; '.join(fails))
