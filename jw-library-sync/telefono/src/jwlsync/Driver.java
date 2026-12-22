@@ -28,6 +28,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.PrintStream;
+import java.io.RandomAccessFile;
 import java.lang.reflect.Constructor;
 import java.util.Arrays;
 import java.util.Collections;
@@ -35,6 +36,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 
 /**
  * Runs on the phone as the adb shell user, started by the PC with app_process. It opens JW Library
@@ -48,7 +51,9 @@ import java.util.Set;
 public final class Driver {
     private static final String JW = "org.jw.jwlibrary.mobile";
     private static final String HELPER = "jwlsync.helper", HELPER_LABEL = "Sincronizza con il PC";
-    private static final File RECEIVED = new File("/sdcard/Android/data/" + HELPER + "/files/ricevuto.jwlibrary");
+    static final String DISPLAY = "Sincronizzazione"; // the name of the hidden display
+    /** Where our helper app puts the backups that JW Library shares with it: on the hidden display, or by the user's hand. */
+    private static final File RECEIVED = new File("/sdcard/Android/data/" + HELPER + "/files/ricevuto.jwlibrary"), SHARED = new File(RECEIVED.getParent(), "condiviso.jwlibrary");
     /** Where the PC puts an archive for JW Library: the only folder that both the shell and the app can use. */
     private static final File RETURN = new File("/sdcard/Android/data/" + JW + "/files/sincronizza/ritorno.jwlibrary");
     /** Some share sheets show only a few apps until this is tapped. */
@@ -69,11 +74,12 @@ public final class Driver {
     private VirtualDisplay display;
     private Companion companion;
     private PowerManager.WakeLock awake;
-    private volatile boolean busy;
+    private volatile boolean busy, alone; // alone: the PC is gone
+    private final BlockingQueue<String> commands = new LinkedBlockingQueue<>();
     private final Set<String> open = new HashSet<>(); // JW Library's activities now on the screen
     private final Set<String> told = Collections.synchronizedSet(new HashSet<String>());
-    private long eventsUntil, used;
-    private long usedWhenTaken; // the value of "used" when a backup shared by hand was taken
+    private long eventsUntil, used, launched;
+    private long usedWhenTaken; // the value of "used" when a backup shared by hand was taken, 0 if none was
     private long pace = 1; // waiting times are multiplied by this on slow test machines
     private long hold = 0; // for tests: wait this long before confirming a restore
     private boolean plain = Build.VERSION.SDK_INT < 37; // an ordinary hidden display is enough, or is all that this phone allows
@@ -91,16 +97,16 @@ public final class Driver {
         if (args.length > 0) driver.pace = Long.parseLong(args[0]);
         if (args.length > 1) driver.hold = Long.parseLong(args[1]);
         if (args.length > 2 && args[2].equals("plain")) driver.plain = true; // for tests
+        // If the connection was cut off, the one before may still be finishing a restore
+        try { new RandomAccessFile("/data/local/tmp/jwlsync.lock", "rw").getChannel().lock(); } catch (IOException e) { driver.tell(e); }
         out.println("ready android=" + Build.VERSION.SDK_INT + " model=" + Build.MODEL);
-        Thread watcher = new Thread() { @Override public void run() { driver.watch(); } };
-        watcher.setDaemon(true);
-        watcher.start();
-        BufferedReader in = new BufferedReader(new InputStreamReader(System.in, "UTF-8"));
+        for (final boolean watcher : new boolean[] { true, false }) {
+            Thread thread = new Thread() { @Override public void run() { if (watcher) driver.watch(); else driver.listen(); } };
+            thread.setDaemon(true);
+            thread.start();
+        }
         try {
-            for (String line; (line = in.readLine()) != null; ) { // null: the PC is gone
-                String command = line.trim();
-                if (command.isEmpty()) continue;
-                if (command.equals("quit")) break;
+            for (String command; !(command = driver.commands.take()).equals("quit"); ) {
                 driver.busy = true;
                 try {
                     out.println("ok " + driver.run(command));
@@ -122,12 +128,21 @@ public final class Driver {
         switch (command) {
             case "state": return state();
             case "export": return export();
-            case "received": state(); usedWhenTaken = used; return received();
+            case "received": state(); usedWhenTaken = used; return size(SHARED);
             case "restore": return restore();
-            case "close": close(); return "closed";
+            case "close": close(); if (usedWhenTaken != 0) SHARED.delete(); usedWhenTaken = 0; return "closed";
             case "dump": open(); out.print(Ui.describe(ui.nodes(displayId()))); return "dump";
             default: throw new Stop("unknown-command", command);
         }
+    }
+
+    private void listen() {
+        try {
+            BufferedReader in = new BufferedReader(new InputStreamReader(System.in, "UTF-8"));
+            for (String line; (line = in.readLine()) != null; ) if (!line.trim().isEmpty()) commands.add(line.trim());
+        } catch (IOException ignored) { }
+        alone = true;
+        commands.add("quit");
     }
 
     // ---- hidden display -------------------------------------------------------------------------
@@ -156,14 +171,14 @@ public final class Driver {
                 | 1 << 15; // DEVICE_DISPLAY_GROUP
         if (!plain) try {
             companion = new Companion(context);
-            display = companion.createDisplay("Sincronizzazione", WIDTH, HEIGHT, DPI, reader.getSurface(), flags & ~(1 << 11)); // it is in the group of its device
+            display = companion.createDisplay(DISPLAY, WIDTH, HEIGHT, DPI, reader.getSurface(), flags & ~(1 << 11)); // it is in the group of its device
         } catch (Exception | LinkageError e) { tell(e); }
         if (display == null) {
             plain = true;
             if (companion != null) { companion.close(); companion = null; }
             Constructor<DisplayManager> constructor = DisplayManager.class.getDeclaredConstructor(Context.class);
             constructor.setAccessible(true);
-            display = constructor.newInstance(context).createVirtualDisplay("Sincronizzazione", WIDTH, HEIGHT, DPI, reader.getSurface(), flags);
+            display = constructor.newInstance(context).createVirtualDisplay(DISPLAY, WIDTH, HEIGHT, DPI, reader.getSurface(), flags);
         }
         if (display == null) throw new Stop("no-display", "createVirtualDisplay returned null");
         step("display " + displayId() + (companion == null ? "" : " always unlocked"));
@@ -171,6 +186,8 @@ public final class Driver {
     }
 
     private void close() {
+        // If the display disappeared while the app is still starting, its page would appear on the phone's screen
+        try { while (ui != null && System.currentTimeMillis() < launched + 15000 * pace && ui.nodes(displayId()).size() < 10) Thread.sleep(250); } catch (InterruptedException ignored) { }
         RECEIVED.delete();
         RETURN.delete();
         if (ui != null) { ui.close(); ui = null; }
@@ -216,14 +233,14 @@ public final class Driver {
             int type = e.getEventType();
             if (type == 26 || type == 27) open.clear(); // the phone was turned off or on
             if (!JW.equals(e.getPackageName()) || e.getTimeStamp() < eventsUntil) continue;
-            if (type == UsageEvents.Event.MOVE_TO_FOREGROUND) open.add(e.getClassName());
-            else if (type == UsageEvents.Event.MOVE_TO_BACKGROUND || type == 23 || type == 24) open.remove(e.getClassName()); // paused, stopped, destroyed
-            else continue;
-            used = Math.max(used, e.getTimeStamp());
+            boolean opened = type == UsageEvents.Event.MOVE_TO_FOREGROUND, left = type == UsageEvents.Event.MOVE_TO_BACKGROUND;
+            if (opened) open.add(e.getClassName());
+            if (left || type == 23 || type == 24) open.remove(e.getClassName()); // 23, 24: stopped, destroyed, which can come much later
+            if (opened || left) used = Math.max(used, e.getTimeStamp());
         }
         eventsUntil = now - 5000; // events can be recorded a little late
         return "now=" + now + " used=" + used + " in-use=" + (open.isEmpty() ? 0 : 1) + " closed=" + (open.isEmpty() && !isRecent() ? 1 : 0)
-                + " screen=" + (isOn() ? 1 : 0) + " locked=" + (isLocked() ? 1 : 0) + " received=" + RECEIVED.lastModified();
+                + " screen=" + (isOn() ? 1 : 0) + " locked=" + (isLocked() ? 1 : 0) + " received=" + SHARED.lastModified();
     }
 
     /** Whether JW Library is among the recent apps, so that the user can go back to the page that was open. */
@@ -312,13 +329,10 @@ public final class Driver {
             next(end, "no-share", "our entry was not found in the share sheet");
         }
         for (long end = deadline(40); !RECEIVED.exists(); ) next(end, "no-file", "the backup did not arrive");
-        return received();
+        return size(RECEIVED);
     }
 
-    private static String received() throws Stop {
-        if (!RECEIVED.exists()) throw new Stop("no-file", "there is no backup");
-        return RECEIVED.getPath() + " " + RECEIVED.length();
-    }
+    private static String size(File file) { return file.getPath() + " " + file.length(); }
 
     /** Makes the app replace its data with the archive that the PC has put in the RETURN folder. */
     private String restore() throws Exception {
@@ -346,7 +360,7 @@ public final class Driver {
             List<AccessibilityNodeInfo> nodes = ui.nodes(displayId());
             nodes.addAll(ui.elsewhere(displayId(), JW)); // from here on it cannot be stopped, wherever the app is
             boolean good = Ui.byText(nodes, JW, done) != null;
-            if (!good && Ui.byText(nodes, JW, failed) == null) { next(end, "no-result", "the restore did not finish"); continue; }
+            if (!good && Ui.byText(nodes, JW, failed) == null) { alone = false; next(end, "no-result", "the restore did not finish"); continue; }
             if ((found = Ui.byId(nodes, "android", "button2")) != null) tap("dismiss", found);
             if (!good) throw new Stop("failed", "JW Library could not restore the archive");
             return "restored";
@@ -359,6 +373,7 @@ public final class Driver {
         Intent start = context.getPackageManager().getLaunchIntentForPackage(JW);
         if (start == null) throw new Stop("no-app", "JW Library is not installed");
         look();
+        launched = System.currentTimeMillis();
         step("start " + sh("cmd", "activity", "start-activity", "--display", "" + displayId(), "-a", Intent.ACTION_MAIN, "-c", Intent.CATEGORY_LAUNCHER,
                 "-n", start.getComponent().flattenToShortString()).replace('\n', ' '));
     }
@@ -399,6 +414,7 @@ public final class Driver {
     }
 
     private void next(long end, String code, String message) throws Exception {
+        if (alone) throw new Stop("gone", "the PC is gone");
         if (System.currentTimeMillis() > end) {
             out.print(Ui.describe(ui.nodes(displayId())));
             throw new Stop(companion == null && isAsleep() ? "moved" : code, message); // moved: the phone was locked in the meantime

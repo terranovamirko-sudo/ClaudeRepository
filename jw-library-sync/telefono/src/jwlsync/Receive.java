@@ -10,35 +10,38 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.zip.ZipFile;
 
 /** The share target: stores a backup of JW Library where the PC can read it. */
 public class Receive extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         final Uri uri = getIntent().getParcelableExtra(Intent.EXTRA_STREAM);
-        // On the hidden display nobody is there to read a message
-        final boolean visible = getWindowManager().getDefaultDisplay().getDisplayId() == 0;
+        final boolean byHand = !Driver.DISPLAY.equals(getWindowManager().getDefaultDisplay().getName()); // otherwise the driver is at work
         new Thread() { @Override public void run() {
-            final String result = store(uri);
+            final boolean good = store(uri, byHand ? "condiviso" : "ricevuto");
             runOnUiThread(new Runnable() { @Override public void run() {
-                if (visible) Toast.makeText(Receive.this, result, Toast.LENGTH_LONG).show();
+                if (byHand) Toast.makeText(Receive.this, good ? "Ricevuto: ora continua il PC. Lascia chiusa JW Library." : "Questo non è un backup di JW Library.", Toast.LENGTH_LONG).show();
+                // Away from JW Library: what is written there from now on is not in this backup
+                if (byHand && good) startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 finish();
             } });
         } }.start();
     }
 
-    private String store(Uri uri) {
-        File folder = getExternalFilesDir(null), part = new File(folder, "ricevuto.tmp");
+    private boolean store(Uri uri, String name) {
+        File folder = getExternalFilesDir(null), part = new File(folder, name + ".tmp");
         try {
-            if (uri == null) throw new IOException("no file");
             try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(part)) {
                 byte[] b = new byte[1 << 16];
                 for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n);
             }
-            if (!part.renameTo(new File(folder, "ricevuto.jwlibrary"))) throw new IOException("rename");
-            return "Ricevuto: continua il PC, se è collegato.";
+            try (ZipFile zip = new ZipFile(part)) { if (zip.getEntry("userData.db") == null) return false; }
+            return part.renameTo(new File(folder, name + ".jwlibrary"));
         } catch (IOException | RuntimeException e) {
-            return "Il file non è stato ricevuto. Riprova.";
+            return false;
+        } finally {
+            part.delete();
         }
     }
 }

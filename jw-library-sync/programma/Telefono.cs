@@ -86,6 +86,7 @@ namespace JwSync
     /// <summary>What the phone says about JW Library. Times are milliseconds of the phone's own clock.</summary>
     public sealed class PhoneState
     {
+        /// <summary>Used: when JW Library was last on the screen. Received: when the user shared a backup by hand, or 0.</summary>
         public long Used, Received;
         /// <summary>InUse: it is on the screen. Closed: not even among the recent apps, so there is no open page to go back to.</summary>
         public bool InUse, Closed, Locked;
