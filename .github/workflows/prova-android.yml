@@ -28,6 +28,7 @@ jobs:
           (yes | sdkmanager --install "$IMG" emulator platform-tools 2>&1 | tail -2) &
           curl -sSL -o jw.apk https://cfp2.jw-cdn.org/a/4e11804/16/o/jwlb_E.apk; md5sum jw.apk; wait
           adb version | head -2; emulator -version | head -1; avdmanager list device -c | grep -iE 'fold' | tr '\n' ' '
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
           DEV=$(avdmanager list device -c | grep -E '^pixel_.*fold$' | tail -1); echo no | avdmanager create avd -n prova -k "$IMG" -d "${DEV:-pixel_7}" 2>&1 | tail -1
           nohup emulator -avd prova -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 5000 -cores 4 -change-locale it-IT > emulator.log 2>&1 &
           sleep 5; pgrep -f qemu-system > /dev/null || { cat emulator.log; exit 1; }
