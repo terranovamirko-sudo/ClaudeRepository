@@ -140,13 +140,20 @@ Step 'automatica, dal PC, scrivendo nella app vera' {
     Phone-Note 'Nota dal telefono 3'; Wait-Text 'Ci sono novità dal telefono' 60; OurButton 'Chiudi e riapri JW Library'; Wait-Text 'Telefono e PC hanno le stesse note' 60; Check ((Titles $db) -like '*Nota dal telefono 3*') "sul PC: $(Titles $db)"
     [void](Wait-For { Win } 30); Start-Sleep 6; Nav 'Personal Study'; $p = Page; Check ($p -like '*Nota dal telefono 3*' -and $p -like '*Scritta nella app del PC*') "JW Library mostra: $p"
 }
-Step 'copia vecchia ripristinata sul PC' {
+Step 'copia vecchia ripristinata sul PC' { # with the app's own command, as the instructions say
     $x = [JwSync.Package]::Open("$([Environment]::GetFolderPath('MyDocuments'))\JW Library - copie di sicurezza\Prima della prima sincronizzazione - PC.jwlibrary", 'C:\finto\vecchia'); $old = Titles $x
-    Press (Find 'Close') 'Close'; Start-Sleep 4; $a = [JwSync.Archive]::Read($x); $b = [JwSync.Archive]::Read($db); $g = $a.Notes.Keys | Where-Object { $b.Notes.ContainsKey($_) } | Select-Object -First 1; "   prima sul PC: $(Titles $db) ; copia vecchia: $old"
-    $d = New-Object JwSync.Db $db; $b.Notes[$g].Text = 'testo nuovo'; $b.Notes[$g].Modified = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); [void][JwSync.Archive]::Update($d, [Func[JwSync.Archive, JwSync.Archive]] { param($y) $b }); $a.Notes[$g].Modified = '2026-01-01T00:00:00Z'
+    $d = New-Object JwSync.Db $x; $d.Run("UPDATE Note SET LastModified='2026-01-01T00:00:00Z'"); $d.Dispose(); [JwSync.Package]::Make($x, 'C:\finto\lavoro2', 'C:\finto\vecchia.jwlibrary', 'PC')
+    Press (Find 'Close') 'Close'; Start-Sleep 4; $first = [JwSync.Archive]::Read($x); $now = [JwSync.Archive]::Read($db); $g = $first.Notes.Keys | Where-Object { $now.Notes.ContainsKey($_) } | Select-Object -First 1; "   prima sul PC: $(Titles $db) ; copia vecchia: $old"
+    $d = New-Object JwSync.Db $db; $now.Notes[$g].Text = 'testo nuovo'; $now.Notes[$g].Modified = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); [void][JwSync.Archive]::Update($d, [Func[JwSync.Archive, JwSync.Archive]] { param($y) $now }); $d.Dispose()
     [void](Wait-For { ([JwSync.Archive]::Read([JwSync.Package]::Open('C:\finto\telefono.jwlibrary', 'C:\finto\guarda')).Notes.Values | ForEach-Object { $_.Text }) -contains 'testo nuovo' } 120); Start-Sleep 8; Say "testo nuovo sul telefono: $(OurTexts)"
-    [void][JwSync.Archive]::Update($d, [Func[JwSync.Archive, JwSync.Archive]] { param($y) $a }); $d.Dispose(); Wait-Text 'Sul PC c''è una copia vecchia delle note' 120; "   finestre: $((Windows) -join ' ; ')"; OurButton 'Sì, usalo anche sul telefono'; Wait-Text 'Telefono e PC hanno le stesse note' 60
-    Check ((PhoneTitles) -eq $old -and (Titles $db) -eq $old) "come la copia vecchia: telefono $(PhoneTitles) ; PC $(Titles $db)"; Start-JW
+    Start-JW; Nav 'Personal Study'; $q = Items | Where-Object { $_.Current.Name -like '*ackup*' } | Select-Object -First 1; if (-not $q) { Tree 90 }; Press $q 'Backup and restore'; Start-Sleep 3
+    $q = Items | Where-Object { $_.Current.Name -like 'Restore*' } | Select-Object -First 1; if (-not $q) { Tree 90 }; Press $q 'Restore a backup'; Start-Sleep 6; "   finestre: $((Windows) -join ' ; ')"
+    Keys 'C:\finto\vecchia.jwlibrary{ENTER}'; Start-Sleep 6; "   pagina: $((Items | ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -Last 14) -join ' / ')"
+    $q = Items | Where-Object { $_.Current.Name -like 'Restore*' -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' } | Select-Object -Last 1; if (-not $q) { Tree 90 }; Press $q 'Restore'; Start-Sleep 8; "   pagina: $((Items | ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -Last 14) -join ' / ')"
+    Check ((Titles $db) -eq $old) "la vera app ha ripristinato la copia: $(Titles $db)"; DbState 'dopo il ripristino'
+    if ((Titles $db) -ne $old) { $d = New-Object JwSync.Db $db; [void][JwSync.Archive]::Update($d, [Func[JwSync.Archive, JwSync.Archive]] { param($y) $first }); $d.Dispose() }
+    Wait-Text 'Sul PC c''è una copia vecchia delle note' 260; OurButton 'Sì, usalo anche sul telefono'; Wait-Text 'Telefono e PC hanno le stesse note' 60
+    Check ((PhoneTitles) -eq $old -and (Titles $db) -eq $old) "come la copia vecchia: telefono $(PhoneTitles) ; PC $(Titles $db)"
 }
 Step 'avvio con Windows' {
     $l = "$([Environment]::GetFolderPath('Startup'))\Sincronizza JW Library.lnk"; Check (Test-Path $l) 'collegamento in Esecuzione automatica'; if (Test-Path $l) { $k = (New-Object -ComObject WScript.Shell).CreateShortcut($l); "   $($k.TargetPath) $($k.Arguments) $($k.WindowStyle)" }

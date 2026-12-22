@@ -597,7 +597,7 @@ namespace JwSync
                 case "no-app": return "Su questo telefono non trovo JW Library.";
                 case "no-helper": return "Il telefono non ha accettato la piccola app che serve per collegarsi. Se compare una domanda sul telefono, scegli di installarla.";
                 case "gone": case "slow": case "copy": return "Il collegamento con il telefono si è interrotto.";
-                case "no-share": return "Il telefono non mi ha mostrato «Sincronizza con il PC» fra le app con cui condividere. Fallo tu: in JW Library apri Studio personale, tocca il simbolo del backup, poi «Crea un backup» e scegli «Sincronizza con il PC». Poi lascia chiusa JW Library: al resto penso io.";
+                case "no-share": return "Il telefono non mi ha mostrato «Sincronizza con il PC» fra le app con cui condividere. Fallo tu: in JW Library apri Ricerche, tocca «Backup e ripristino», poi «Crea backup», e scegli «Sincronizza con il PC». Poi lascia chiusa JW Library: al resto penso io.";
                 case "refused": case "failed": return "JW Library sul telefono non ha accettato le note unite.";
                 default: return "JW Library sul telefono non ha risposto come mi aspettavo (" + phone.Code + "). Aprila sul telefono, chiudi eventuali messaggi e riprova. Se succede ancora, il motivo è nel diario.";
             }
