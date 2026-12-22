@@ -9,7 +9,7 @@ if (-not $Nascosto) {
 }
 try {
     Add-Type -LiteralPath (Get-ChildItem -LiteralPath $PSScriptRoot -Filter *.cs).FullName `
-        -ReferencedAssemblies System, System.Core, System.Drawing, System.Windows.Forms, System.IO.Compression, System.IO.Compression.FileSystem
+        -ReferencedAssemblies System, System.Core, System.Management, System.Drawing, System.Windows.Forms, System.IO.Compression, System.IO.Compression.FileSystem
     [JwSync.Program]::Start((Split-Path -Parent $PSScriptRoot), $ConWindows)
 }
 catch {

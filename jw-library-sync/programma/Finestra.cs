@@ -192,7 +192,7 @@ namespace JwSync
                 choices.Controls.Add(button);
             }
             choices.Enabled = true;
-            if (status.Announce && !Visible) tray.ShowBalloonTip(15000, status.Title, status.Text.Split('\n')[0], ToolTipIcon.Info);
+            if (status.Announce && ActiveForm != this) tray.ShowBalloonTip(15000, status.Title, status.Text.Split('\n')[0], ToolTipIcon.Info);
         }
 
         static IEnumerable<Control> Cast(Control.ControlCollection controls) { foreach (Control c in controls) yield return c; }

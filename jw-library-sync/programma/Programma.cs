@@ -231,6 +231,7 @@ namespace JwSync
         Driver driver;
         Report report = new Report();
         Status shown;
+        Usb.Sight sight;
         bool wanted; // the user asked for a synchronization
         bool asking; // a question waits for its answer
         volatile bool stop;
@@ -375,12 +376,15 @@ namespace JwSync
                 "Finora ho sincronizzato " + settings["Nome"] + ". Se passi a " + otherName + ", le sue note si uniranno a quelle del PC.",
                 new Choice("Passa a questo telefono", () => { engine.Forget(); Choose(otherId, otherName); }));
             else if (pcMustClose) ShowPcMustClose();
-            else if (settings["Telefono"] == "") Show(Mood.Attention, "Collega il telefono con il cavo",
-                "La prima volta serve il cavo. Sul telefono:\n"
-                + "1.  Impostazioni › Sicurezza e privacy › Blocco automatico: disattivalo.\n"
-                + "2.  Impostazioni › Informazioni sul telefono › Informazioni software: tocca 7 volte «Versione build».\n"
-                + "3.  Impostazioni › Opzioni sviluppatore: attiva «Debug USB».\n"
-                + "4.  Collega il cavo al PC. Alla domanda «Consentire debug USB?» spunta «Consenti sempre da questo computer» e tocca «Consenti».");
+            else if (settings["Telefono"] == "")
+            {
+                if (DateTime.UtcNow > nextSearch)
+                {
+                    sight = Usb.Look();
+                    nextSearch = DateTime.UtcNow.AddSeconds(6);
+                }
+                ShowFirstSteps();
+            }
             else Show(Mood.Attention, "Aspetto il telefono", settings["WiFi"] == "sì"
                 ? "Quando è acceso e sulla stessa rete Wi-Fi del PC, sincronizzo da solo. Se non succede, collega il cavo per un momento.\n\n" + LastTime()
                 : "Collegalo con il cavo quando vuoi sincronizzare.\n\n" + LastTime());
@@ -516,6 +520,20 @@ namespace JwSync
             if (driver != null && settings["WiFi"] == "" && !engine.First)
                 Show(Mood.Good, "Telefono e PC hanno le stesse note", text + "\n\nVuoi fare a meno del cavo? Posso usare il Wi-Fi di casa.", announce, new Choice("Usa il Wi-Fi", TurnOnWiFi), new Choice("No, uso il cavo", () => { settings["WiFi"] = "no"; Finished(); }));
             else Show(Mood.Good, "Telefono e PC hanno le stesse note", text, announce);
+        }
+
+        void ShowFirstSteps()
+        {
+            const string steps = "1.  Impostazioni › Sicurezza e privacy › Blocco automatico: disattivalo.\n"
+                + "2.  Impostazioni › Informazioni sul telefono › Informazioni software: tocca 7 volte «Versione build».\n"
+                + "3.  Impostazioni › Opzioni sviluppatore: attiva «Debug USB».\n", question = "Alla domanda «Consentire debug USB?» spunta «Consenti sempre da questo computer» e tocca «Consenti».";
+            if (sight == Usb.Sight.NoDriver) Show(Mood.Attention, "Windows non conosce ancora il telefono",
+                "Il telefono è collegato, ma a Windows manca il suo driver. Aspetta un paio di minuti: spesso Windows lo installa da solo.\n\nSe non cambia niente, installa quello ufficiale di Samsung, poi stacca e riattacca il cavo.",
+                new Choice("Apri la pagina di Samsung", () => { Process.Start("https://developer.samsung.com/android-usb-driver"); shown = null; }));
+            else if (sight == Usb.Sight.NoDebugging) Show(Mood.Attention, "Il telefono è collegato, manca un permesso",
+                "Il PC vede il telefono, ma non può ancora parlare con JW Library. Sul telefono:\n" + steps + "4.  " + question);
+            else Show(Mood.Attention, "Collega il telefono con il cavo",
+                "La prima volta serve il cavo. Sul telefono:\n" + steps + "4.  Collega il cavo al PC. " + question + "\n\nSe lo hai già collegato e non succede niente, prova un altro cavo: alcuni servono solo a ricaricare.");
         }
 
         void ShowPcMustClose()

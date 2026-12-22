@@ -20,7 +20,7 @@ Say "pacchetto: $($pkg.PackageFamilyName) $($pkg.Version)"
 $data = "$env:LOCALAPPDATA\Packages\$($pkg.PackageFamilyName)"
 
 $src = Get-ChildItem "$env:GITHUB_WORKSPACE\jw-library-sync\programma\*.cs" | ForEach-Object FullName
-Add-Type -Path $src -ReferencedAssemblies System, System.Core, System.Drawing, System.Windows.Forms, System.IO.Compression, System.IO.Compression.FileSystem
+Add-Type -Path $src -ReferencedAssemblies System, System.Core, System.Management, System.Drawing, System.Windows.Forms, System.IO.Compression, System.IO.Compression.FileSystem
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
 Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, UIntPtr e); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);'
 $A = [Windows.Automation.AutomationElement]; $all = [Windows.Automation.Condition]::TrueCondition
@@ -81,7 +81,8 @@ Add-Type -Namespace W -Name T -MemberDefinition 'public delegate bool F(IntPtr h
 function Windows { $l = New-Object Collections.ArrayList; [void][W.T]::EnumWindows({ param($h, $x) if ([W.T]::IsWindowVisible($h)) { $t = New-Object Text.StringBuilder 200; $c = New-Object Text.StringBuilder 200; [void][W.T]::GetWindowText($h, $t, 200); [void][W.T]::GetClassName($h, $c, 200); $p = 0; [void][W.T]::GetWindowThreadProcessId($h, [ref]$p); if ("$t") { [void]$l.Add("'$t' [$c] $((Get-Process -Id $p -ErrorAction SilentlyContinue).Name)") } }; $true }, [IntPtr]::Zero); $l }
 function Ours { $A::RootElement.FindAll('Children', $all) | Where-Object { $_.Current.Name -eq 'Sincronizza JW Library' -and $_.Current.ClassName -like 'WindowsForms*' } | Select-Object -First 1 }
 function OurTexts { $v = Ours; if ($v) { (($v.FindAll('Descendants', $all) | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join ' / ') -replace "\s+", ' ' } else { '(nessuna finestra)' } }
-function OurButton($name) { $b = (Ours).FindAll('Descendants', $all) | Where-Object { $_.Current.Name -eq $name } | Select-Object -First 1; if (-not $b) { Say "MANCA IL PULSANTE $name : $(OurTexts)"; return }; $o = $null; if ($b.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$o)) { $o.Invoke() } else { $r = $b.Current.BoundingRectangle; Click ($r.X + $r.Width / 2) ($r.Y + $r.Height / 2) }; Say "premuto '$name'" }
+function OurButton($name) { Start-Process "$repo\avvia.bat"; Start-Sleep 6 # brings the window up, as the user would do
+    $b = (Ours).FindAll('Descendants', $all) | Where-Object { $_.Current.Name -eq $name } | Select-Object -First 1; if (-not $b) { Say "MANCA IL PULSANTE $name : $(OurTexts)"; return }; $o = $null; if ($b.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$o)) { $o.Invoke() } else { $r = $b.Current.BoundingRectangle; Click ($r.X + $r.Width / 2) ($r.Y + $r.Height / 2) }; Say "premuto '$name'" }
 function Wait-Text($like, $seconds) { $t0 = Get-Date; $x = Wait-For { $t = OurTexts; if ($t -like "*$like*") { $t } } $seconds; if ($x) { Say "OK      '$like' dopo $([int]((Get-Date) - $t0).TotalSeconds) s: $x" } else { Say "FALLITO '$like' non compare: $(OurTexts)" } }
 function Check($ok, $what) { Say $(if ($ok) { "OK      $what" } else { "FALLITO $what" }) }
 function OurProcesses { Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*avvio.ps1*' } }
@@ -96,6 +97,12 @@ function Phone-Note($title) { # the user writes a note on the phone and leaves t
 Step 'antivirus' {
     try { Get-MpPreference | ForEach-Object { $_.ExclusionPath } | Where-Object { $_ } | ForEach-Object { Remove-MpPreference -ExclusionPath $_ -ErrorAction Stop }; Set-MpPreference -DisableRealtimeMonitoring $false -DisableScriptScanning $false -DisableIOAVProtection $false -DisableBehaviorMonitoring $false -MAPSReporting Advanced -ErrorAction Stop } catch { Say "impostazioni: $_" }
     Start-Sleep 5; $m = Get-MpComputerStatus; Say "Defender: servizio=$($m.AMServiceEnabled) tempo reale=$($m.RealTimeProtectionEnabled) comportamento=$($m.BehaviorMonitorEnabled) script=$($m.IoavProtectionEnabled) firme=$($m.AntivirusSignatureLastUpdated)"
+}
+Step 'telefono sul cavo' {
+    $n = @(Get-WmiObject -Query "SELECT PNPClass, CompatibleID, ConfigManagerErrorCode FROM Win32_PnPEntity WHERE DeviceID LIKE 'ROOT\\%'"); Check ($n.Count -gt 0) "domanda a Windows: $($n.Count) dispositivi"; $n | Select-Object -First 4 | ForEach-Object { "   $($_.PNPClass) $($_.CompatibleID -join ',') $($_.ConfigManagerErrorCode)" }
+    $t = Get-Date; "   ora: $([JwSync.Usb]::Look()) in $([int]((Get-Date) - $t).TotalMilliseconds) ms"; $S = [JwSync.Usb+Sight]; $adb = [string[]]('USB\Class_FF&SubClass_42&Prot_01', 'USB\Class_FF&SubClass_42', 'USB\Class_FF'); $mtp = [string[]]('USB\MS_COMP_MTP', 'USB\Class_06&SubClass_01&Prot_01')
+    Check ([JwSync.Usb]::Judge($S::Nothing, 'WPD', $mtp, 0) -eq 'NoDebugging') 'telefono senza debug'; Check ([JwSync.Usb]::Judge($S::NoDebugging, $null, $adb, 28) -eq 'NoDriver') 'telefono senza driver'; Check ([JwSync.Usb]::Judge($S::NoDebugging, 'USBDevice', $adb, 0) -eq 'Good') 'telefono a posto'
+    Check ([JwSync.Usb]::Judge($S::NoDriver, 'WPD', $mtp, 0) -eq 'NoDriver') 'ordine diverso'; Check ([JwSync.Usb]::Judge($S::Nothing, 'HIDClass', $null, 0) -eq 'Nothing') 'mouse'
 }
 Step 'programma rovinato' { # the message must be visible even though the program was started hidden
     Copy-Item $repo "$w\rovinato" -Recurse; Add-Content "$w\rovinato\programma\Rete.cs" 'questo non e'' C#'; Start-Process "$w\rovinato\avvia.bat"

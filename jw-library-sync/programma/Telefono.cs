@@ -5,7 +5,9 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Management;
 using System.Text;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 
@@ -80,6 +82,34 @@ namespace JwSync
         {
             if (s.Length > 0 && s.IndexOfAny(new[] { ' ', '"', '\t' }) < 0) return s;
             return "\"" + Regex.Replace(s, "(\\\\*)(\"|$)", m => m.Groups[1].Value + m.Groups[1].Value + (m.Groups[2].Length > 0 ? "\\\"" : "")) + "\"";
+        }
+    }
+
+    /// <summary>What Windows sees of a phone that adb does not find, to say what is missing.</summary>
+    public static class Usb
+    {
+        public enum Sight { Nothing, NoDebugging, NoDriver, Good }
+
+        public static Sight Look()
+        {
+            Sight sight = Sight.Nothing;
+            try
+            {
+                using (ManagementObjectSearcher search = new ManagementObjectSearcher(@"SELECT PNPClass, CompatibleID, ConfigManagerErrorCode FROM Win32_PnPEntity WHERE DeviceID LIKE 'USB\\%'"))
+                using (ManagementObjectCollection devices = search.Get())
+                    foreach (ManagementObject d in devices)
+                        using (d) sight = Judge(sight, d["PNPClass"] as string, d["CompatibleID"] as string[], Convert.ToInt32(d["ConfigManagerErrorCode"], CultureInfo.InvariantCulture));
+            }
+            catch (Exception e) { if (!(e is ManagementException || e is COMException || e is NotImplementedException || e is UnauthorizedAccessException)) throw; } // it was only to help
+            return sight;
+        }
+
+        /// <summary>Adds one device to what has been seen until now.</summary>
+        public static Sight Judge(Sight sight, string kind, string[] ids, int error)
+        {
+            bool debugging = ids != null && ids.Contains(@"USB\Class_ff&SubClass_42&Prot_01", StringComparer.OrdinalIgnoreCase); // the way adb presents itself
+            if (debugging) return error == 0 ? Sight.Good : Sight.NoDriver;
+            return sight == Sight.Nothing && kind == "WPD" ? Sight.NoDebugging : sight; // a phone that shows its files
         }
     }
 
