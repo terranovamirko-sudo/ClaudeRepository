@@ -40,9 +40,9 @@ def wait_tap(rid=None, text=None, t=30):
     say('non trovato:', rid or text); show(ui()); return False
 
 class Driver:
-    def __init__(self, without=0):
+    def __init__(self, always=0):
         apk = sh('pm path ' + HELPER).replace('package:', '')
-        self.p = subprocess.Popen(['adb', '-e', 'shell', 'CLASSPATH=%s app_process / jwlsync.Driver 1 0 %d' % (apk, without)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.p = subprocess.Popen(['adb', '-e', 'shell', 'CLASSPATH=%s app_process / jwlsync.Driver 1 0 %d' % (apk, always)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.q = queue.Queue(); threading.Thread(target=self.read, daemon=True).start()
         say('driver:', self.answer(40))
     def read(self):
@@ -119,20 +119,24 @@ d = Driver(); r = d.ask('export'); check(r.startswith('ok /'), 'esportazione a t
 if r.startswith('ok /') and os.path.exists('b.jwlibrary'): push('b.jwlibrary'); check(d.ask('restore') == 'ok restored', 'ripristino a telefono bloccato')
 d.ask('close'); time.sleep(2); d.quit(); say(sh('dumpsys power | grep -m1 mWakefulness=')); say(sh('locksettings clear --old 1234')); sh('input keyevent 224; wm dismiss-keyguard; input keyevent 82')
 
-def locked(name, without=0, wake=False, on=False):
-    say('=== bloccato,', name); sh('input keyevent 223'); time.sleep(3)
-    if on: sh('input keyevent 224'); time.sleep(2)
-    sh('logcat -c'); d = Driver(without); d.ask('dump', 20); x = sh('dumpsys display | grep -o "displayId [0-9]*, displayGroupId [0-9]*.*Sincronizzazione.*" | head -1; dumpsys display | grep -E "Sincronizzazione" | head -4 | cut -c1-700'); say(x)
-    ids = re.findall(r'(\d+)', sh('cmd display get-displays | grep -i sincronizzazione') or sh('dumpsys window displays | grep -oE "Display: mDisplayId=[0-9]+" | tail -1')); i = ids[0] if ids else '0'; say('schermo', i, sh('cmd display get-displays | grep -i -A2 sincronizzazione | cut -c1-600'))
-    say(sh('cmd activity start-activity --display %s -n %s/.MainActivity' % (i, JW))); time.sleep(4)
-    if wake: say('sveglia:', sh('input -d %s keyevent 224' % i)); time.sleep(3)
+def look(d, name): # why the app is not visible
+    print(sh('dumpsys display | grep -E "Sincronizzazione" | head -4 | cut -c1-900'))
     say('energia:', sh('dumpsys power | grep -iE "wakefulness|group" | head -24'))
     say('finestre:', sh('dumpsys window displays | grep -iE "mDisplayId=|sleep|keyguard|mCurrentFocus|mFocusedApp|unlocked" | head -40'))
-    say('attivita:', sh('dumpsys activity activities | grep -iE "^Display|keyguard|occlud|ResumedActivity|sleep|jwlibrary.*(t[0-9]+)|mVisibleRequested|state=" | cut -c1-240 | head -60'))
-    r = d.ask('dump', 20); say('registro:', sh('logcat -d | grep -iE "keyguard|SiloContainer|VirtualDisplay|unlock|sleepToken" | cut -c1-220 | tail -25')); d.ask('close'); d.quit()
+    say('attivita:', sh('dumpsys activity activities | grep -iE "^Display|keyguard|occlud|ResumedActivity|sleep|mVisibleRequested|state=" | cut -c1-240 | head -60'))
+    say('registro:', sh('logcat -d | grep -iE "keyguard|SiloContainer|VirtualD|unlock|sleepToken|companion" | cut -c1-240 | tail -40'))
+def whole(name, always=0):
+    say('=== ' + name); sh('logcat -c'); d = Driver(always); d.ask('state'); r = d.ask('export'); check(r.startswith('ok /'), name + ': esportazione')
+    if r.startswith('ok /'):
+        pull(r, 'x.jwlibrary'); title = 'Nota ' + name; repack('x.jwlibrary', 'y.jwlibrary', "INSERT INTO Note(Guid,Title,Content,LastModified,Created,BlockType) VALUES('%s','%s','x','2026-12-22T10:00:00Z','2026-12-22T10:00:00Z',0);" % (hashlib.md5(name.encode()).hexdigest(), title))
+        push('y.jwlibrary'); check(d.ask('restore') == 'ok restored', name + ': ripristino'); r = d.ask('export'); check(r.startswith('ok /'), name + ': seconda esportazione')
+        if r.startswith('ok /'): pull(r, 'z.jwlibrary'); check(any(x[0] == title for x in notes('z.jwlibrary')[1]), name + ': la nota e\' sul telefono')
+    else: look(d, name)
+    d.ask('close'); d.quit(); say('associazioni rimaste:', sh('cmd companiondevice list 0') or 'nessuna')
 if sys.argv[2:] == ['bloccato']:
-    say(sh('locksettings set-pin 1234')); sh('svc power stayon false')
-    locked('come ora'); locked('con sveglia', wake=True); locked('schermo acceso', on=True); locked('senza gruppo proprio', 1 << 11); locked('senza gruppo del dispositivo', 1 << 15); locked('senza nessun gruppo', 1 << 11 | 1 << 15); locked('senza sempre sbloccato', 1 << 12); locked('senza fuoco proprio', 1 << 14)
+    say(sh('cmd companiondevice 2>&1 | head -30')); whole('sbloccato, schermo sempre sbloccato', 1)
+    say(sh('locksettings set-pin 1234')); sh('svc power stayon false; input keyevent 223'); time.sleep(5); whole('bloccato e spento')
+    sh('input keyevent 224'); time.sleep(2); whole('bloccato e acceso')
 else:
     say('--- debug wireless'); time.sleep(3)
     say('wifi:', sh('cmd wifi status | head -4')); sh('settings put global adb_wifi_enabled 1'); time.sleep(5); n = ui(); show(n, 20)

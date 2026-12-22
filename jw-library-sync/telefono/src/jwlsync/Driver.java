@@ -66,6 +66,7 @@ public final class Driver {
     private Ui ui;
     private ImageReader reader;
     private VirtualDisplay display;
+    private Companion companion;
     private PowerManager.WakeLock awake;
     private volatile boolean busy;
     private final Set<String> open = new HashSet<>(); // JW Library's activities now on the screen
@@ -74,7 +75,7 @@ public final class Driver {
     private long usedWhenTaken; // the value of "used" when a backup shared by hand was taken
     private long pace = 1; // waiting times are multiplied by this on slow test machines
     private long hold = 0; // for tests: wait this long before confirming a restore
-    private int without = 0; // for tests: display flags to leave out
+    private boolean always = false; // for tests: use the always unlocked display even if the phone is not locked
 
     private Driver(PrintStream out) throws Exception {
         this.out = out;
@@ -88,7 +89,7 @@ public final class Driver {
         final Driver driver = new Driver(out);
         if (args.length > 0) driver.pace = Long.parseLong(args[0]);
         if (args.length > 1) driver.hold = Long.parseLong(args[1]);
-        if (args.length > 2) driver.without = Integer.parseInt(args[2]);
+        if (args.length > 2) driver.always = args[2].equals("1");
         out.println("ready android=" + Build.VERSION.SDK_INT + " model=" + Build.MODEL);
         Thread watcher = new Thread() { @Override public void run() { driver.watch(); } };
         watcher.setDaemon(true);
@@ -152,9 +153,16 @@ public final class Driver {
                 | 1 << 13; // TOUCH_FEEDBACK_DISABLED
         if (Build.VERSION.SDK_INT >= 34) flags |= 1 << 14 // OWN_FOCUS: do not take the keyboard away from the phone's screen
                 | 1 << 15; // DEVICE_DISPLAY_GROUP
-        Constructor<DisplayManager> constructor = DisplayManager.class.getDeclaredConstructor(Context.class);
-        constructor.setAccessible(true);
-        display = constructor.newInstance(context).createVirtualDisplay("Sincronizzazione", WIDTH, HEIGHT, DPI, reader.getSurface(), flags & ~without);
+        if (Build.VERSION.SDK_INT >= 37 && (isLocked() || always)) try {
+            companion = new Companion(context);
+            display = companion.createDisplay("Sincronizzazione", WIDTH, HEIGHT, DPI, reader.getSurface(), flags & ~(1 << 11)); // it is in the group of its device
+            step("always unlocked display");
+        } catch (Exception | LinkageError e) { tell(e); } // some phones may not have it: the other display works if the phone is not locked
+        if (display == null) {
+            Constructor<DisplayManager> constructor = DisplayManager.class.getDeclaredConstructor(Context.class);
+            constructor.setAccessible(true);
+            display = constructor.newInstance(context).createVirtualDisplay("Sincronizzazione", WIDTH, HEIGHT, DPI, reader.getSurface(), flags);
+        }
         if (display == null) throw new Stop("no-display", "createVirtualDisplay returned null");
         ui = new Ui();
     }
@@ -164,6 +172,7 @@ public final class Driver {
         RETURN.delete();
         if (ui != null) { ui.close(); ui = null; }
         if (display != null) { display.release(); display = null; }
+        if (companion != null) { companion.close(); companion = null; }
         if (reader != null) { reader.close(); reader = null; }
         if (awake != null) { if (awake.isHeld()) awake.release(); awake = null; }
     }
@@ -381,7 +390,8 @@ public final class Driver {
     private void next(long end, String code, String message) throws Exception {
         if (System.currentTimeMillis() > end) {
             out.print(Ui.describe(ui.nodes(displayId())));
-            throw new Stop(code, message);
+            boolean asleep = Build.VERSION.SDK_INT >= 37 && companion == null && isLocked(); // the phone was locked in the meantime
+            throw new Stop(asleep ? "moved" : code, message);
         }
         Thread.sleep(250);
     }
@@ -389,7 +399,7 @@ public final class Driver {
     private long deadline(int seconds) { return System.currentTimeMillis() + seconds * 1000L * pace; }
     private void step(String text) { out.println("step " + text); }
 
-    private static String sh(String... command) throws IOException, InterruptedException {
+    static String sh(String... command) throws IOException, InterruptedException {
         Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
         p.getOutputStream().close();
         ByteArrayOutputStream all = new ByteArrayOutputStream();
