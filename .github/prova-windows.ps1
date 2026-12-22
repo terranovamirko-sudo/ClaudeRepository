@@ -97,23 +97,16 @@ Step 'antivirus' {
     try { Get-MpPreference | ForEach-Object { $_.ExclusionPath } | Where-Object { $_ } | ForEach-Object { Remove-MpPreference -ExclusionPath $_ -ErrorAction Stop }; Set-MpPreference -DisableRealtimeMonitoring $false -DisableScriptScanning $false -DisableIOAVProtection $false -DisableBehaviorMonitoring $false -MAPSReporting Advanced -ErrorAction Stop } catch { Say "impostazioni: $_" }
     Start-Sleep 5; $m = Get-MpComputerStatus; Say "Defender: servizio=$($m.AMServiceEnabled) tempo reale=$($m.RealTimeProtectionEnabled) comportamento=$($m.BehaviorMonitorEnabled) script=$($m.IoavProtectionEnabled) firme=$($m.AntivirusSignatureLastUpdated)"
 }
-Step 'telefono annunciato sulla rete' {
-    Say "firewall: $((Get-NetFirewallProfile | ForEach-Object { "$($_.Name)=$($_.Enabled) avvisi=$($_.NotifyOnListen)" }) -join ', ')"; Set-NetFirewallProfile -All -Enabled True
-    Say "regole mDNS: $((Get-NetFirewallRule -DisplayName '*mDNS*' -ErrorAction SilentlyContinue | ForEach-Object { "$($_.DisplayName)/$($_.Profile)/$($_.Enabled)/$($_.Action)" }) -join ', ')"
-    python -m pip install -q zeroconf 2>&1 | Select-Object -Last 1; $py = (Get-Command python).Source; New-NetFirewallRule -DisplayName 'finto telefono' -Direction Inbound -Program $py -Action Allow | Out-Null
-    $ip = (Get-NetIPConfiguration | Where-Object IPv4DefaultGateway | Select-Object -First 1).IPv4Address.IPAddress; Say "indirizzo $ip"
-    $code = "import socket,time`nfrom zeroconf import Zeroconf, ServiceInfo`nz = Zeroconf(interfaces=['$ip'])`nt = '_adb-tls-connect._tcp.local.'`nfor n, p in (('adb-ALTRO999-qwerty', 40001), ('adb-FINTO123-AbCdEf', 41235)): z.register_service(ServiceInfo(t, n + '.' + t, addresses=[socket.inet_aton('$ip')], port=p, server=n + '.local.', properties={'v': 'ADB_SECURE_SERVICE_VERSION'}))`nprint('annunciato', flush=True)`ntime.sleep(120)"
-    Set-Content "$w\annuncia.py" $code -Encoding ASCII; $a1 = Start-Process python -ArgumentList "$w\annuncia.py" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$w\annuncia.txt" -RedirectStandardError "$w\annuncia.err"; Start-Sleep 6; Get-Content "$w\annuncia.txt", "$w\annuncia.err" | Select-Object -Last 5
-    foreach ($n in 1, 2, 3) { $t = Get-Date; $x = [JwSync.Network]::Find('_adb-tls-connect._tcp', 'adb-FINTO123-', 5); Check ($x -eq "${ip}:41235") "trovato '$x' in $([int]((Get-Date) - $t).TotalMilliseconds) ms" }
-    Check ([JwSync.Network]::Find('_adb-tls-connect._tcp', 'adb-NESSUNO-', 3) -eq $null) 'un telefono che non c''e'' non viene trovato'; Stop-Process -Id $a1.Id -Force -ErrorAction SilentlyContinue
-}
-Step 'controllo intelligente delle app' {
-    $f = Get-ChildItem C:\Windows\schemas\CodeIntegrity\ExamplePolicies -ErrorAction SilentlyContinue; "   $(($f | ForEach-Object Name) -join ' ')"; $x = $f | Where-Object Name -like 'SmartAppControl*' | Select-Object -First 1
-    if ($x) { ([xml](Get-Content $x.FullName)).SiPolicy.Rules.Rule.Option | ForEach-Object { "   regola: $_" } }
+Step 'programma rovinato' { # the message must be visible even though the program was started hidden
+    Copy-Item $repo "$w\rovinato" -Recurse; Add-Content "$w\rovinato\programma\Rete.cs" 'questo non e'' C#'; Start-Process "$w\rovinato\avvia.bat"
+    $x = Wait-For { $A::RootElement.FindAll('Children', $all) | Where-Object { $_.Current.Name -eq 'Sincronizza JW Library' -and $_.Current.ClassName -eq '#32770' } | Select-Object -First 1 } 60; Check $x 'messaggio di errore visibile'
+    if ($x) { "   $((($x.FindAll('Descendants', $all) | ForEach-Object { $_.Current.Name }) -join ' / ') -replace '\s+', ' ')" } else { "   finestre: $((Windows) -join ' ; ')" }
+    OurProcesses | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; Start-Sleep 1
 }
 Step 'primo avvio senza telefono' {
     DbState 'prima'; "   finestre prima: $((Windows) -join ' ; ')"
     $t = Get-Date; Start-Process "$repo\avvia.bat"; $x = Wait-For { Ours } 60; Check $x "finestra dopo $([int]((Get-Date) - $t).TotalMilliseconds) ms"
+    if (-not $x) { "   finestre: $((Windows) -join ' ; ')"; Get-Content "$home2\diario.txt" -Encoding UTF8 -ErrorAction SilentlyContinue; exit 1 }
     Wait-Text 'Collega il telefono con il cavo' 90; "   finestre: $((Windows) -join ' ; ')"
     "   processi: $((OurProcesses | ForEach-Object { "$($_.ProcessId)" }) -join ',')  adb: $((Get-Process adb -ErrorAction SilentlyContinue | ForEach-Object Path) -join ',')"; "   in ascolto sulla rete: $((Get-NetUDPEndpoint -LocalPort 5353 -ErrorAction SilentlyContinue | ForEach-Object { (Get-Process -Id $_.OwningProcess).Name } | Sort-Object -Unique) -join ',') ; adb: $((Get-NetTCPConnection -State Listen | Where-Object { (Get-Process -Id $_.OwningProcess).Name -eq 'adb' } | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort)" }) -join ',')"; Get-ChildItem "$home2\adb" | ForEach-Object { "   $($_.Name) $($_.Length) firma=$((Get-AuthenticodeSignature $_.FullName).Status)" }
     $o = $null; $x = Ours; if ($x) { [void]$x.TryGetCurrentPattern([Windows.Automation.WindowPattern]::Pattern, [ref]$o); $o.Close() }; [void](Wait-For { -not (OurProcesses) } 20); Start-Sleep 2

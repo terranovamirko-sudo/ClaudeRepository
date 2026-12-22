@@ -32,8 +32,6 @@ namespace JwSync
                 Worker worker = new Worker(home, copies, Path.Combine(Path.Combine(folder, "programma"), "telefono.apk"));
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
                 Application.ThreadException += (sender, e) => worker.Diary.Write("ERRORE nella finestra: " + e.Exception);
-                // Windows hides the first window of a program that was started without one: an empty window takes its place
-                using (Form empty = new Form { StartPosition = FormStartPosition.Manual, Location = new Point(-5000, -5000), ShowInTaskbar = false }) empty.Show();
                 using (Window window = new Window(worker, Path.Combine(folder, "avvia.bat")))
                 {
                     ThreadPool.RegisterWaitForSingleObject(show, (state, late) => window.BeginInvoke(new Action(window.Open)), null, -1, false);
@@ -163,9 +161,12 @@ namespace JwSync
             Process.Start("explorer.exe", "\"" + worker.Copies + "\"");
         }
 
+        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int how);
+
         public void Open()
         {
             Show();
+            ShowWindow(Handle, 5 /* SW_SHOW */); // the first request is ignored in a program that was started hidden, as avvio.ps1 does
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
             Activate();
         }

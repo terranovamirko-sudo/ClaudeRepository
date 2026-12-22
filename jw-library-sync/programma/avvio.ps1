@@ -14,8 +14,8 @@ try {
 }
 catch {
     Add-Type -AssemblyName System.Windows.Forms
-    # Windows hides the first window of a program that was started like this: an empty one takes its place
-    $first = New-Object Windows.Forms.Form -Property @{ StartPosition = 'Manual'; Location = '-5000, -5000'; ShowInTaskbar = $false }
+    # Windows does not show the first window of a program that was started hidden: an empty one takes its place
+    $first = New-Object Windows.Forms.Form -Property @{ StartPosition = 'Manual'; Location = '-5000, -5000' }
     $first.Show()
     $first.Dispose()
     [Windows.Forms.MessageBox]::Show("Il programma non può partire:`n`n$_", 'Sincronizza JW Library') | Out-Null
