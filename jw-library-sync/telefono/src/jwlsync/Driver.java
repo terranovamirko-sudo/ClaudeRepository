@@ -76,7 +76,7 @@ public final class Driver {
     private long usedWhenTaken; // the value of "used" when a backup shared by hand was taken
     private long pace = 1; // waiting times are multiplied by this on slow test machines
     private long hold = 0; // for tests: wait this long before confirming a restore
-    private boolean always = false; // for tests: use the always unlocked display even if the phone is not locked
+    private boolean plain = Build.VERSION.SDK_INT < 37; // an ordinary hidden display is enough, or is all that this phone allows
 
     private Driver(PrintStream out) throws Exception {
         this.out = out;
@@ -90,7 +90,7 @@ public final class Driver {
         final Driver driver = new Driver(out);
         if (args.length > 0) driver.pace = Long.parseLong(args[0]);
         if (args.length > 1) driver.hold = Long.parseLong(args[1]);
-        if (args.length > 2) driver.always = args[2].equals("1");
+        if (args.length > 2 && args[2].equals("plain")) driver.plain = true; // for tests
         out.println("ready android=" + Build.VERSION.SDK_INT + " model=" + Build.MODEL);
         Thread watcher = new Thread() { @Override public void run() { driver.watch(); } };
         watcher.setDaemon(true);
@@ -154,17 +154,19 @@ public final class Driver {
                 | 1 << 13; // TOUCH_FEEDBACK_DISABLED
         if (Build.VERSION.SDK_INT >= 34) flags |= 1 << 14 // OWN_FOCUS: do not take the keyboard away from the phone's screen
                 | 1 << 15; // DEVICE_DISPLAY_GROUP
-        if (isAsleep() || always) try {
+        if (!plain) try {
             companion = new Companion(context);
             display = companion.createDisplay("Sincronizzazione", WIDTH, HEIGHT, DPI, reader.getSurface(), flags & ~(1 << 11)); // it is in the group of its device
-            step("always unlocked display");
-        } catch (Exception | LinkageError e) { tell(e); } // some phones may not have it: the other display works if the phone is not locked
+        } catch (Exception | LinkageError e) { tell(e); }
         if (display == null) {
+            plain = true;
+            if (companion != null) { companion.close(); companion = null; }
             Constructor<DisplayManager> constructor = DisplayManager.class.getDeclaredConstructor(Context.class);
             constructor.setAccessible(true);
             display = constructor.newInstance(context).createVirtualDisplay("Sincronizzazione", WIDTH, HEIGHT, DPI, reader.getSurface(), flags);
         }
         if (display == null) throw new Stop("no-display", "createVirtualDisplay returned null");
+        step("display " + displayId() + (companion == null ? "" : " always unlocked"));
         ui = new Ui();
     }
 
@@ -241,7 +243,7 @@ public final class Driver {
 
     private boolean isOn() { return ((PowerManager) context.getSystemService(Context.POWER_SERVICE)).isInteractive(); }
 
-    /** Whether an ordinary hidden display would sleep, together with the phone. */
+    /** Whether an ordinary hidden display is asleep, together with the phone. */
     private boolean isAsleep() { return Build.VERSION.SDK_INT >= 37 && (!isOn() || isLocked()); }
 
     /** Writes a problem down the first time that it happens. */
@@ -269,12 +271,24 @@ public final class Driver {
     private String export() throws Exception {
         if (display == null) leaveUserAlone();
         open();
+        try { return backup(); }
+        catch (Stop e) {
+            if (companion == null || !e.code.startsWith("no-")) throw e;
+            step("once more with an ordinary display, after " + e.code + " " + e.getMessage());
+            plain = true;
+            close();
+            open();
+            return backup();
+        }
+    }
+
+    private String backup() throws Exception {
+        if (companion == null && isAsleep()) throw new Stop("locked", "this phone does not show the app while it is locked");
         RECEIVED.delete();
         Set<String> create = texts("action_backup_create"), label = Collections.singleton(HELPER_LABEL);
         launch();
         AccessibilityNodeInfo item, found;
-        long begin = System.currentTimeMillis(), known = begin;
-        boolean seen = false;
+        long known = System.currentTimeMillis();
         for (long end = deadline(45); ; ) {
             List<AccessibilityNodeInfo> nodes = look();
             if ((item = Ui.byText(nodes, JW, create)) != null) break;
@@ -286,8 +300,6 @@ public final class Driver {
                 known = System.currentTimeMillis();
             }
             if (found != null) known = System.currentTimeMillis();
-            if (!nodes.isEmpty()) seen = true;
-            else if (!seen && isAsleep() && System.currentTimeMillis() - begin > 12000 * pace) throw new Stop("locked", "this phone does not show the app while it is locked");
             next(end, "no-menu", "the backup command was not found");
         }
         tap("create", item);

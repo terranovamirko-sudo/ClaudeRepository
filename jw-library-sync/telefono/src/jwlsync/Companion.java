@@ -26,7 +26,8 @@ final class Companion {
     Companion(Context context) throws Exception {
         VirtualDeviceManager manager = new VirtualDeviceManager(IVirtualDeviceManager.Stub.asInterface(ServiceManager.getService("virtualdevice")), context);
         VirtualDeviceParams params = new VirtualDeviceParams.Builder().setLockState(ALWAYS_UNLOCKED).setName("Sincronizzazione").build();
-        device = manager.createVirtualDevice(associate(), params);
+        try { device = manager.createVirtualDevice(associate(), params); }
+        catch (Exception | LinkageError e) { forget(); throw e; }
     }
 
     VirtualDisplay createDisplay(String name, int width, int height, int dpi, Surface surface, int flags) {
@@ -51,7 +52,7 @@ final class Companion {
         for (String line : Driver.sh("cmd", "companiondevice", "list", "0").split("\n")) {
             int at = line.toLowerCase().indexOf(ADDRESS);
             if (at < 0) continue;
-            Matcher named = Pattern.compile("\\bm?Id=(\\d+)").matcher(line), alone = Pattern.compile("(?<![\\w:.=])(\\d+)(?![\\w:.])").matcher(line);
+            Matcher named = Pattern.compile("\\bm?[Ii]d=(\\d+)").matcher(line), alone = Pattern.compile("(?<![\\w:.=])(\\d+)(?![\\w:.])").matcher(line);
             if (named.find()) return Integer.parseInt(named.group(1));
             if (alone.find()) return Integer.parseInt(alone.group(1));
         }
