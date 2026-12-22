@@ -14,10 +14,11 @@ if what == 'prepara':
     part = part.replace("say('JW Library:', adb('install', '-g', 'jw.apk', t=240))", 'install()')
     def install():
         for i in range(8): # at the beginning the phone can still be busy
+            if 'package:' in sh('pm path ' + JW): return
             r = adb('install', '-g', 'jw.apk', t=400); say('JW Library:', r)
             if 'Success' in r: return
             time.sleep(20)
-    say('Android', sh('getprop ro.build.version.release'), 'API', sh('getprop ro.build.version.sdk'), sh('getprop ro.build.fingerprint')); exec(part); sh('input keyevent 3')
+    say('Android', sh('getprop ro.build.version.release'), 'API', sh('getprop ro.build.version.sdk'), sh('getprop ro.build.fingerprint')); exec(part); check(find(ui(), 'nav_personal_study') is not None, 'JW Library pronta sul telefono'); sh('input keyevent 3')
 elif what == 'scrivi':
     study(); wait_tap(text='^add note$'); time.sleep(2)
     for i in range(40):

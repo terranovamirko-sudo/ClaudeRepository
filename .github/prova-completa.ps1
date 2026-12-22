@@ -13,7 +13,7 @@ function PC-Note($words) { Start-JW; Nav 'Personal Study'; Press (Find $null 'Ad
 $ready = "$env:RUNNER_TEMP\telefono-pronto"
 [void](Wait-For { (Test-Path $ready) } 1900); Get-Content $phoneLog -Encoding UTF8 | ForEach-Object { "   $_" }; Get-Content "$phoneLog.err" -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -Last 15 | ForEach-Object { "   err $_" }
 if (-not (Test-Path $ready)) { Say 'FALLITO il telefono non e'' pronto'; exit }
-Say "telefono pronto: $(Get-Content $ready)"
+Say "telefono pronto: $(Get-Content $ready)"; if ("$(Get-Content $ready)".Trim() -ne '0') { Say 'FALLITO la app del telefono non e'' pronta'; exit }
 Step 'antivirus' {
     try { Get-MpPreference | ForEach-Object { $_.ExclusionPath } | Where-Object { $_ } | ForEach-Object { Remove-MpPreference -ExclusionPath $_ -ErrorAction Stop }; Set-MpPreference -DisableRealtimeMonitoring $false -DisableScriptScanning $false -DisableIOAVProtection $false -DisableBehaviorMonitoring $false -MAPSReporting Advanced -ErrorAction Stop } catch { Say "impostazioni: $_" }
     Start-Sleep 5; $m = Get-MpComputerStatus; Say "Defender: servizio=$($m.AMServiceEnabled) tempo reale=$($m.RealTimeProtectionEnabled) comportamento=$($m.BehaviorMonitorEnabled) script=$($m.IoavProtectionEnabled) firme=$($m.AntivirusSignatureLastUpdated)"
