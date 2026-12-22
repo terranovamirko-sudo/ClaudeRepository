@@ -94,7 +94,7 @@ namespace JwSync
                         if (File.Exists(pcCopy)) File.Delete(pcCopy);
                         using (Db live = new Db(pc)) live.CopyTo(pcCopy);
                         onPc = Archive.Read(pcCopy);
-                        CheckDeletions(start, phone, onPc);
+                        if (phone.Print() != onPc.Print()) CheckDeletions(start, phone, onPc);
                     }
                     Merger merger;
                     Archive merged = Merger.Merge(start, phone, onPc, out merger);

@@ -73,7 +73,7 @@ public final class Driver {
     private ImageReader reader;
     private VirtualDisplay display;
     private Companion companion;
-    private PowerManager.WakeLock awake;
+    private PowerManager.WakeLock awake, lit;
     private volatile boolean busy, alone; // alone: the PC is gone
     private final BlockingQueue<String> commands = new LinkedBlockingQueue<>();
     private final Set<String> open = new HashSet<>(); // JW Library's activities now on the screen
@@ -149,7 +149,8 @@ public final class Driver {
 
     private void open() throws Exception {
         if (display != null) return;
-        awake = ((PowerManager) context.getSystemService(Context.POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jwlsync:sync");
+        PowerManager power = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+        awake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jwlsync:sync");
         awake.acquire(5 * 60 * 1000L * pace);
         reader = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 3);
         reader.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
@@ -182,6 +183,11 @@ public final class Driver {
         }
         if (display == null) throw new Stop("no-display", "createVirtualDisplay returned null");
         step("display " + displayId() + (companion == null ? "" : " always unlocked"));
+        try { // as the phone's own screen, the hidden one goes to sleep if nobody touches it: after ten seconds, if the phone is locked
+            lit = (PowerManager.WakeLock) PowerManager.class.getMethod("newWakeLock", int.class, String.class, int.class)
+                    .invoke(power, PowerManager.SCREEN_DIM_WAKE_LOCK, "jwlsync:display", displayId());
+            lit.acquire(5 * 60 * 1000L * pace);
+        } catch (Exception e) { tell(e); }
         ui = new Ui();
     }
 
@@ -194,7 +200,8 @@ public final class Driver {
         if (display != null) { display.release(); display = null; }
         if (companion != null) { companion.close(); companion = null; }
         if (reader != null) { reader.close(); reader = null; }
-        if (awake != null) { if (awake.isHeld()) awake.release(); awake = null; }
+        for (PowerManager.WakeLock lock : new PowerManager.WakeLock[] { lit, awake }) if (lock != null && lock.isHeld()) lock.release();
+        lit = awake = null;
     }
 
     private int displayId() { return display.getDisplay().getDisplayId(); }
@@ -260,8 +267,8 @@ public final class Driver {
 
     private boolean isOn() { return ((PowerManager) context.getSystemService(Context.POWER_SERVICE)).isInteractive(); }
 
-    /** Whether an ordinary hidden display is asleep, together with the phone. */
-    private boolean isAsleep() { return Build.VERSION.SDK_INT >= 37 && (!isOn() || isLocked()); }
+    /** Whether the hidden display is an ordinary one, and the phone is locked. Since Android 17 it then shows nothing. */
+    private boolean isDark() { return companion == null && (!isOn() || isLocked()); }
 
     /** Writes a problem down the first time that it happens. */
     private void tell(Throwable e) { if (told.add(String.valueOf(e))) e.printStackTrace(out); }
@@ -300,7 +307,7 @@ public final class Driver {
     }
 
     private String backup() throws Exception {
-        if (companion == null && isAsleep()) throw new Stop("locked", "this phone does not show the app while it is locked");
+        if (isDark() && Build.VERSION.SDK_INT >= 37) throw new Stop("locked", "this phone does not show the app while it is locked");
         RECEIVED.delete();
         Set<String> create = texts("action_backup_create"), label = Collections.singleton(HELPER_LABEL);
         launch();
@@ -416,8 +423,9 @@ public final class Driver {
     private void next(long end, String code, String message) throws Exception {
         if (alone) throw new Stop("gone", "the PC is gone");
         if (System.currentTimeMillis() > end) {
-            out.print(Ui.describe(ui.nodes(displayId())));
-            throw new Stop(companion == null && isAsleep() ? "moved" : code, message); // moved: the phone was locked in the meantime
+            List<AccessibilityNodeInfo> nodes = ui.nodes(displayId());
+            out.print(Ui.describe(nodes));
+            throw new Stop(nodes.isEmpty() && isDark() ? "locked" : code, message);
         }
         Thread.sleep(250);
     }

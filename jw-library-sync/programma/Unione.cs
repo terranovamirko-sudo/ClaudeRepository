@@ -22,6 +22,7 @@ namespace JwSync
         public static Archive Merge(Archive start, Archive phone, Archive pc, out Merger report)
         {
             report = new Merger(start ?? new Archive(), phone, pc);
+            if (phone.Print() == pc.Print()) return phone; // nothing to join, also if the user has put the same old backup on both
             report.Run(start == null);
             return report.result;
         }
@@ -39,7 +40,7 @@ namespace JwSync
         static bool IsOld(Archive start, Note n)
         {
             Note s;
-            return start.Notes.TryGetValue(n.Guid, out s) && n.ModifiedTime < s.ModifiedTime.AddMinutes(-10);
+            return start.Notes.TryGetValue(n.Guid, out s) && n.Content != s.Content && n.ModifiedTime < s.ModifiedTime.AddMinutes(-10);
         }
 
         void Run(bool first)

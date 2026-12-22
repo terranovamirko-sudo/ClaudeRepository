@@ -40,9 +40,9 @@ def wait_tap(rid=None, text=None, t=30):
     say('non trovato:', rid or text); show(ui()); return False
 
 class Driver:
-    def __init__(self, display=''):
+    def __init__(self, display='', hold=0):
         apk = sh('pm path ' + HELPER).replace('package:', '')
-        self.p = subprocess.Popen(['adb', '-e', 'shell', 'CLASSPATH=%s app_process / jwlsync.Driver 1 0 %s' % (apk, display)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.p = subprocess.Popen(['adb', '-e', 'shell', 'CLASSPATH=%s app_process / jwlsync.Driver 1 %d %s' % (apk, hold, display)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.q = queue.Queue(); threading.Thread(target=self.read, daemon=True).start()
         say('driver:', self.answer(40))
     def read(self):
@@ -119,8 +119,8 @@ def look(d, name): # why the app is not visible
     say('finestre:', sh('dumpsys window displays | grep -iE "mDisplayId=|sleep|keyguard|mCurrentFocus|mFocusedApp|unlocked" | head -40'))
     say('attivita:', sh('dumpsys activity activities | grep -iE "^Display|keyguard|occlud|ResumedActivity|sleep|mVisibleRequested|state=" | cut -c1-240 | head -60'))
     say('registro:', sh('logcat -d | grep -iE "keyguard|SiloContainer|VirtualD|unlock|sleepToken|companion" | cut -c1-240 | tail -40'))
-def whole(name, display=''):
-    say('=== ' + name); sh('logcat -c'); d = Driver(display); d.ask('state'); r = d.ask('export'); check(r.startswith('ok /'), name + ': esportazione')
+def whole(name, display='', hold=0):
+    say('=== ' + name); sh('logcat -c'); d = Driver(display, hold); d.ask('state'); r = d.ask('export'); check(r.startswith('ok /'), name + ': esportazione')
     if r.startswith('ok /'):
         pull(r, 'x.jwlibrary'); title = 'Nota ' + name; repack('x.jwlibrary', 'y.jwlibrary', "INSERT INTO Note(Guid,Title,Content,LastModified,Created,BlockType) VALUES('%s','%s','x','2026-12-22T10:00:00Z','2026-12-22T10:00:00Z',0);" % (hashlib.md5(name.encode()).hexdigest(), title))
         push('y.jwlibrary'); check(d.ask('restore') == 'ok restored', name + ': ripristino'); r = d.ask('export'); check(r.startswith('ok /'), name + ': seconda esportazione')
@@ -130,7 +130,11 @@ def whole(name, display=''):
 say('--- telefono bloccato con un codice e schermo spento')
 def lock(): say(sh('locksettings set-pin 1234')); sh('svc power stayon false; input keyevent 223'); time.sleep(5)
 def unlock(): say(sh('locksettings clear --old 1234')); sh('input keyevent 224; wm dismiss-keyguard; input keyevent 82'); time.sleep(3)
-lock(); whole('bloccato e spento'); sh('input keyevent 224'); time.sleep(2); whole('bloccato e acceso'); unlock()
+limit = sh('settings get system screen_off_timeout'); say('lo schermo si spegneva dopo', limit); sh('settings put system screen_off_timeout 15000')
+lock(); whole('bloccato e spento'); sh('input keyevent 224'); time.sleep(2); whole('bloccato e acceso'); whole('bloccato a lungo', hold=70000)
+say('schermi:', sh('dumpsys power | grep -iE "wakefulness|jwlsync|screen.?off.?timeout" | head -20')); unlock()
+sh('svc power stayon false; input keyevent 224; wm dismiss-keyguard'); whole('si spegne da solo durante il lavoro', hold=45000); say('alla fine:', sh('dumpsys power | grep -E "^ *mWakefulness="'))
+sh('input keyevent 224; wm dismiss-keyguard; svc power stayon true; settings put system screen_off_timeout ' + limit)
 if sys.argv[2:] == ['bloccato']:
     print(sh('cmd companiondevice 2>&1 | head -24')); whole('schermo normale', 'plain')
     say('--- si blocca durante il lavoro'); d = Driver(); d.ask('dump', 20); lock(); r = d.ask('export'); check(r.startswith('ok /'), 'bloccato dopo aver aperto lo schermo nascosto'); d.ask('close'); d.quit(); unlock()

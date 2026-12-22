@@ -234,6 +234,7 @@ namespace JwSync
         Usb.Sight sight;
         bool wanted; // the user asked for a synchronization
         bool asking; // a question waits for its answer
+        bool unlockedOnly; // this phone does not show the app while it is locked
         volatile bool stop;
         int failures;
         DateTime restUntil, nextSearch, lastSync, pcChanged, pcRead;
@@ -368,6 +369,7 @@ namespace JwSync
                 settings["Nome"] = name;
                 Show(Mood.Working, "Telefono collegato", "Controllo se ci sono novità…");
                 driver = new Driver(adb, d.Serial, apk);
+                if (!d.Wireless && settings["WiFi"] == "sì" && driver.Shell("settings get global adb_wifi_enabled").Trim() != "1") settings["WiFi"] = ""; // it was turned off on the phone: ask again
                 Diary.Write("collegato a " + name + (d.Wireless ? " con il Wi-Fi" : " con il cavo"));
                 return true;
             }
@@ -387,7 +389,7 @@ namespace JwSync
             }
             else Show(Mood.Attention, "Aspetto il telefono", settings["WiFi"] == "sì"
                 ? "Quando è acceso e sulla stessa rete Wi-Fi del PC, sincronizzo da solo. Se non succede, collega il cavo per un momento.\n\n" + LastTime()
-                : "Collegalo con il cavo quando vuoi sincronizzare.\n\n" + LastTime());
+                : "Collegalo con il cavo quando vuoi sincronizzare. Se è già collegato, controlla sul telefono che «Debug USB» sia attivo (Impostazioni › Opzioni sviluppatore).\n\n" + LastTime());
             if (settings["WiFi"] == "sì" && DateTime.UtcNow > nextSearch)
             {
                 nextSearch = DateTime.UtcNow.AddSeconds(6);
@@ -460,7 +462,7 @@ namespace JwSync
                 Show(Mood.Good, "JW Library è aperta sul telefono", "Sincronizzo dopo che l'hai chiusa.");
                 return;
             }
-            if (phone.Locked && settings["Bloccato"] == "no")
+            if (phone.Locked && unlockedOnly)
             {
                 Show(Mood.Good, "Ci sono novità", "Il telefono è bloccato: sincronizzo appena lo sblocchi.");
                 return;
@@ -491,7 +493,7 @@ namespace JwSync
             catch (PhoneException e)
             {
                 if (e.Code != "in-use" && e.Code != "locked") throw;
-                if (e.Code == "locked") settings["Bloccato"] = "no";
+                if (e.Code == "locked") unlockedOnly = true;
                 Diary.Write("rimandata: " + e.Code);
                 return;
             }
@@ -529,7 +531,7 @@ namespace JwSync
                 + "3.  Impostazioni › Opzioni sviluppatore: attiva «Debug USB».\n", question = "Alla domanda «Consentire debug USB?» spunta «Consenti sempre da questo computer» e tocca «Consenti».";
             if (sight == Usb.Sight.NoDriver) Show(Mood.Attention, "Windows non conosce ancora il telefono",
                 "Il telefono è collegato, ma a Windows manca il suo driver. Aspetta un paio di minuti: spesso Windows lo installa da solo.\n\nSe non cambia niente, installa quello ufficiale di Samsung, poi stacca e riattacca il cavo.",
-                new Choice("Apri la pagina di Samsung", () => { Process.Start("https://developer.samsung.com/android-usb-driver"); shown = null; }));
+                new Choice("Apri la pagina di Samsung", () => { Process.Start("https://developer.samsung.com/galaxy/others/android-usb-driver-for-windows"); shown = null; }));
             else if (sight == Usb.Sight.NoDebugging) Show(Mood.Attention, "Il telefono è collegato, manca un permesso",
                 "Il PC vede il telefono, ma non può ancora parlare con JW Library. Sul telefono:\n" + steps + "4.  " + question);
             else Show(Mood.Attention, "Collega il telefono con il cavo",
