@@ -326,10 +326,12 @@ namespace JwSync
         bool UpdatePc()
         {
             if (!engine.Waiting) return true;
+            int replaced = report.Replaced.Count;
             if (!engine.UpdatePc(report)) return false;
+            if (report.Replaced.Count > replaced) engine.WriteReplaced(report);
             pcStamp = null;
             WatchPc();
-            Finished();
+            if (!pcNews) Finished(); // otherwise the phone still has to receive something
             return true;
         }
 

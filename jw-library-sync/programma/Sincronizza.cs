@@ -11,9 +11,10 @@ namespace JwSync
     {
         public readonly bool OnPhone, WentBack;
         public readonly int Missing;
-        public QuestionException(bool onPhone, int missing, bool wentBack) : base("mancano " + missing + " elementi" + (wentBack ? ", testi più vecchi" : ""))
+        internal readonly Archive Content;
+        internal QuestionException(bool onPhone, int missing, bool wentBack, Archive content) : base("mancano " + missing + " elementi" + (wentBack ? ", testi più vecchi" : ""))
         {
-            OnPhone = onPhone; Missing = missing; WentBack = wentBack;
+            OnPhone = onPhone; Missing = missing; WentBack = wentBack; Content = content;
         }
     }
 
@@ -29,13 +30,14 @@ namespace JwSync
     /// Keeps the phone's and the PC's JW Library equal. Two files remember the past: "comune.db" is the last content that
     /// both had, and "telefono.db", when it exists, is the phone's content that the PC has not taken over yet.
     /// They only move forward after the change has really arrived, so stopping at any point is harmless.
+    /// Without "comune.db" the past is not known or was forgotten: everything is joined, "telefono.db" included.
     /// </summary>
     public sealed class Engine
     {
         readonly string folder, copies, pc, pcName;
         readonly Func<bool> pcAppIsOpen;
         QuestionException question;
-        bool phoneConfirmed, pcConfirmed; // what is missing there was deleted on purpose
+        Archive phoneConfirmed, pcConfirmed; // what was there when the user was asked, and has said that it is as it should be
 
         public Engine(string folder, string copies, string pcDatabase, string pcName, Func<bool> pcAppIsOpen)
         {
@@ -52,18 +54,15 @@ namespace JwSync
         /// <summary>The phone's changes are here, but JW Library on the PC has to be closed before it can take them.</summary>
         public bool Waiting { get { return File.Exists(Phone); } }
 
-        /// <summary>Forgets the past: the next time everything is joined and nothing is deleted.</summary>
-        public void Forget()
-        {
-            foreach (string f in new[] { Common, Phone }) if (File.Exists(f)) File.Delete(f);
-        }
+        /// <summary>Forgets the past: the next time everything is joined and nothing is deleted. What the PC has not taken over yet stays: the phone may no longer have it.</summary>
+        public void Forget() { File.Delete(Common); }
 
         /// <summary>The user's answer to the last <see cref="QuestionException"/>.</summary>
         public void Answer(bool onPurpose)
         {
             if (!onPurpose) Forget();
-            else if (question.OnPhone) phoneConfirmed = true;
-            else pcConfirmed = true;
+            else if (question.OnPhone) phoneConfirmed = question.Content;
+            else pcConfirmed = question.Content;
         }
 
         static Archive Load(string file) { return File.Exists(file) ? Archive.Read(file) : null; }
@@ -88,7 +87,7 @@ namespace JwSync
             Directory.CreateDirectory(Work);
             try
             {
-                Archive start = Load(Common), onPc = null, phone = null, given = null;
+                Archive start = Load(Common), last = Load(Phone), onPc = null, phone = null, given = null;
                 for (int pass = 0; ; pass++)
                 {
                     if (shared) mobile.Take(received); else mobile.Export(received);
@@ -101,10 +100,17 @@ namespace JwSync
                         if (File.Exists(pcCopy)) File.Delete(pcCopy);
                         using (Db live = new Db(pc)) live.CopyTo(pcCopy);
                         onPc = Archive.Read(pcCopy);
+                        Merger old = null;
+                        Archive soon = last == null ? onPc : Merger.Merge(start, last, onPc, out old); // the PC as it will be when it has taken over what the phone had the last time
                         if (start != null)
                         {
-                            if (!phoneConfirmed) CheckLosses(start, phone, onPc, true);
-                            if (!pcConfirmed) CheckLosses(start, onPc, phone, false);
+                            question = Losses(phoneConfirmed ?? last ?? start, phone, soon, true) ?? Losses(pcConfirmed ?? start, onPc, phone, false);
+                            if (question != null) throw question;
+                        }
+                        else if (last != null)
+                        {
+                            onPc = soon;
+                            report.Replaced.AddRange(old.Replaced);
                         }
                     }
                     Merger merger;
@@ -121,8 +127,10 @@ namespace JwSync
                         {
                             Keep(f => { File.Copy(received, f, true); }, "telefono");
                             report.ToPhone += Difference(phone, merged);
+                            if (start != null) Put(db, Phone); // from here on the PC can take over the phone's news, whatever happens to the phone
                         }
                         using (Db copy = new Db(db)) Archive.Update(copy, a => merged);
+                        if (pass == 0 && start == null) Put(db, Phone);
                         Package.Close(unpacked, sent);
                         given = merged;
                         try { mobile.Restore(sent); }
@@ -132,7 +140,7 @@ namespace JwSync
                     // The phone has everything the PC had: from here on that is what they have in common
                     Put(db, Phone);
                     Put(pcCopy, Common);
-                    phoneConfirmed = pcConfirmed = false;
+                    phoneConfirmed = pcConfirmed = null;
                     return;
                 }
             }
@@ -148,6 +156,7 @@ namespace JwSync
         {
             if (!Waiting) return true;
             Archive start = Load(Common), phone = Load(Phone), now = Archive.Read(pc);
+            if (start != null && Losses(pcConfirmed ?? start, now, phone, false) != null) return true; // the next synchronization is going to ask the user about it
             Merger merger;
             Archive merged = Merger.Merge(start, phone, now, out merger);
             if (merged.Print() != now.Print())
@@ -160,16 +169,17 @@ namespace JwSync
                 foreach (string text in merger.Replaced) if (!report.Replaced.Contains(text)) report.Replaced.Add(text);
                 report.Doubled = Math.Max(report.Doubled, merger.Doubled);
             }
-            Put(Phone, Common);
+            if (start != null) Put(Phone, Common);
             File.Delete(Phone);
             return true;
         }
 
-        void CheckLosses(Archive start, Archive side, Archive other, bool isPhone)
+        /// <summary>The question for the user if much is missing on one side, or is older than it was; otherwise null.</summary>
+        static QuestionException Losses(Archive start, Archive side, Archive other, bool isPhone)
         {
             int all, missing = Merger.Missing(start, side, other, out all);
-            question = new QuestionException(isPhone, missing, Merger.WentBack(start, side, other));
-            if (question.WentBack || IsMuch(missing, all)) throw question;
+            bool wentBack = Merger.WentBack(start, side, other);
+            return wentBack || IsMuch(missing, all) ? new QuestionException(isPhone, missing, wentBack, side) : null;
         }
 
         static bool IsMuch(int missing, int all) { return missing >= 10 || missing > 0 && missing == all; }

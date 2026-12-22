@@ -92,10 +92,12 @@ for i in range(30):
     if i % 5 == 4: show(n, 12); sh('am start -n %s/.MainActivity' % JW)
     time.sleep(2)
 for i in range(90):
-    a = find(ui(), 'terms_of_use_accept_button')
-    if not a: break
+    n = ui(); a = find(n, 'terms_of_use_accept_button')
+    if not a: # the page can be missing for a moment, or be read only in part
+        if find(n, 'button2') or find(n, 'nav_personal_study'): break
+        time.sleep(1); continue
     if a.get('enabled') == 'true': tap(a); say('condizioni accettate'); time.sleep(3); continue
-    top = find(ui(), 'terms_of_use_review_text')
+    top = find(n, 'terms_of_use_review_text')
     if top: # scroll to the end of the terms, first with the finger, then with the keyboard
         x1, _, x2, y1 = map(int, re.findall(r'-?\d+', top['bounds'])); y2 = int(re.findall(r'-?\d+', a['bounds'])[1]); x = (x1 + x2) // 2
         if i % 3 == 1: r = sh('for i in 1 2 3 4 5 6 7 8 9 10; do input mouse scroll %d %d --axis VSCROLL,-40; done' % (x, (y1 + y2) // 2)); i > 1 or say('rotella:', r[:120])
