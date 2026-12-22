@@ -12,11 +12,15 @@ def adb(*a, t=60, data=None):
     return (r.stdout + r.stderr).decode('utf-8', 'replace').replace('\r', '').strip()
 def sh(c, t=60): return adb('shell', c, t=t)
 def ui():
-    s = sh('uiautomator dump /data/local/tmp/ui.xml >/dev/null 2>&1; cat /data/local/tmp/ui.xml; rm -f /data/local/tmp/ui.xml')
-    out = []
-    for m in re.finditer(r'<node\b([^>]*)>', s):
-        a = {k: html.unescape(v) for k, v in re.findall(r'([\w-]+)="([^"]*)"', m.group(1))}
-        out.append(a)
+    for i in range(8):
+        s = sh('uiautomator dump /data/local/tmp/ui.xml >/dev/null 2>&1; cat /data/local/tmp/ui.xml; rm -f /data/local/tmp/ui.xml')
+        out = []
+        for m in re.finditer(r'<node\b([^>]*)>', s):
+            a = {k: html.unescape(v) for k, v in re.findall(r'([\w-]+)="([^"]*)"', m.group(1))}
+            out.append(a)
+        wait = [a for a in out if a.get('resource-id', '').endswith('/aerr_wait')]
+        if not wait: break
+        say('avviso:', next((a['text'] for a in out if a.get('text')), '')); tap(wait[0]); time.sleep(3) # this pretend phone is slow: something else does not respond
     return out
 def show(nodes, n=40):
     k = 0
@@ -91,7 +95,7 @@ for i in range(30):
     if find(n, 'terms_of_use_accept_button'): break
     if i % 5 == 4: show(n, 12); sh('am start -n %s/.MainActivity' % JW)
     time.sleep(2)
-for i in range(90):
+for i in range(200):
     n = ui(); a = find(n, 'terms_of_use_accept_button')
     if not a: # the page can be missing for a moment, or be read only in part
         if find(n, 'button2') or find(n, 'nav_personal_study'): break
