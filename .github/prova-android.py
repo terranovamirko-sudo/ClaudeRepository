@@ -91,14 +91,15 @@ for i in range(30):
     if find(n, 'terms_of_use_accept_button'): break
     if i % 5 == 4: show(n, 12); sh('am start -n %s/.MainActivity' % JW)
     time.sleep(2)
-for i in range(40):
+for i in range(90):
     a = find(ui(), 'terms_of_use_accept_button')
     if not a: break
     if a.get('enabled') == 'true': tap(a); say('condizioni accettate'); time.sleep(3); continue
     top = find(ui(), 'terms_of_use_review_text')
     if top: # scroll to the end of the terms, first with the finger, then with the keyboard
         x1, _, x2, y1 = map(int, re.findall(r'-?\d+', top['bounds'])); y2 = int(re.findall(r'-?\d+', a['bounds'])[1]); x = (x1 + x2) // 2
-        if i % 2 == 0: sh('for i in 1 2 3 4 5 6 7 8; do input swipe %d %d %d %d 70; done' % (x, y2 - 60, x, y1 + 60))
+        if i % 3 == 1: r = sh('for i in 1 2 3 4 5 6 7 8 9 10; do input mouse scroll %d %d --axis VSCROLL,-40; done' % (x, (y1 + y2) // 2)); i > 1 or say('rotella:', r[:120])
+        elif i % 3 == 0: sh('for i in 1 2 3 4 5 6 7 8; do input swipe %d %d %d %d 70; done' % (x, y2 - 60, x, y1 + 60))
         else: sh('input tap %d %d; input keyevent 123; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do input keyevent 93; done' % (x1 + 5, y1 + 30))
 wait_tap('button2', t=30); wait_tap('nav_personal_study'); time.sleep(3); show(ui(), 30)
 sh('input keyevent 3'); time.sleep(4)
@@ -178,4 +179,14 @@ if sys.argv[2:] != ['bloccato']:
         if announced(): break
         time.sleep(3)
     say('dopo il riavvio:', sh('settings get global adb_wifi_enabled'), announced()); check(bool(announced()), 'dopo un riavvio il debug wireless si riaccende da solo')
+say('--- riavviato con un codice, e mai sbloccato'); say(sh('locksettings set-pin 1234')); adb('reboot'); time.sleep(20)
+for i in range(60):
+    r = sh('getprop sys.boot_completed; getprop ro.serialno; settings get global device_name 2>&1; getprop ro.product.model', 8).replace('\n', ' | ')
+    if i % 4 == 0 or r.startswith('1 '): say('risponde:', r)
+    if r.startswith('1 ') and 'cmd:' not in r: break
+    time.sleep(3)
+time.sleep(5); say('app:', sh('pm path ' + JW), sh('pm path ' + HELPER), 'chiavi:', sh('getprop sys.user.0.ce_available; getprop ro.crypto.type').replace('\n', ' '))
+d = Driver(); r = d.ask('state'); check('sealed=1' in r, 'riavviato e mai sbloccato: lo dice')
+sh('input keyevent 224; wm dismiss-keyguard'); time.sleep(2); sh('input text 1234; input keyevent 66'); time.sleep(10)
+r = d.ask('state'); check('sealed=0' in r and 'locked=0' in r, 'sbloccato: se ne accorge da solo'); r = d.ask('export'); check(r.startswith('ok /'), 'dopo lo sblocco: esportazione'); d.ask('close'); d.quit(); unlock()
 say('ESITO:', 'tutto bene' if not fails else 'falliti: ' + '; '.join(fails))

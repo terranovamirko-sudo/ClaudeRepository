@@ -119,7 +119,8 @@ namespace JwSync
         /// <summary>Used: when JW Library was last on the screen. Received: when the user shared a backup by hand, or 0.</summary>
         public long Used, Received;
         /// <summary>InUse: it is on the screen. Closed: not even among the recent apps, so there is no open page to go back to.</summary>
-        public bool InUse, Closed, Locked;
+        /// <summary>Sealed: it was turned on and has not been unlocked yet, so it does not say anything about its apps.</summary>
+        public bool InUse, Closed, Locked, Sealed;
         long now;
         readonly DateTime seen = DateTime.UtcNow;
 
@@ -133,7 +134,7 @@ namespace JwSync
         {
             Dictionary<string, long> v = text.Split(' ').Select(w => w.Split('=')).Where(w => w.Length == 2)
                 .ToDictionary(w => w[0], w => long.Parse(w[1], CultureInfo.InvariantCulture));
-            return new PhoneState { now = v["now"], Used = v["used"], Received = v["received"], InUse = v["in-use"] == 1, Closed = v["closed"] == 1, Locked = v["locked"] == 1 };
+            return new PhoneState { now = v["now"], Used = v["used"], Received = v["received"], InUse = v["in-use"] == 1, Closed = v["closed"] == 1, Locked = v["locked"] == 1, Sealed = v["sealed"] == 1 };
         }
     }
 

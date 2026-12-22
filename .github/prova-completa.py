@@ -11,6 +11,12 @@ if what == 'prepara':
     part = src[src.index("sh('settings put global window_animation_scale"):src.index("sh('input keyevent 3'); time.sleep(4)")]
     part = part[:part.index("if os.environ.get('LINGUA')")] + part[part.index("say('JW Library:'"):]
     part = part.replace("; say('aiuto:', adb('install', '-r', sys.argv[1], t=120))", '')
+    part = part.replace("say('JW Library:', adb('install', '-g', 'jw.apk', t=240))", 'install()')
+    def install():
+        for i in range(8): # at the beginning the phone can still be busy
+            r = adb('install', '-g', 'jw.apk', t=400); say('JW Library:', r)
+            if 'Success' in r: return
+            time.sleep(20)
     say('Android', sh('getprop ro.build.version.release'), 'API', sh('getprop ro.build.version.sdk'), sh('getprop ro.build.fingerprint')); exec(part); sh('input keyevent 3')
 elif what == 'scrivi':
     study(); wait_tap(text='^add note$'); time.sleep(2)

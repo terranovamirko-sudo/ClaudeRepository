@@ -6,7 +6,7 @@ static class Finto {
     static long Now { get { return (long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds; } }
     static void Say(string s) { lock (gate) { Console.Out.Write(s + "\n"); Console.Out.Flush(); } }
     static string Use { get { for (; ; Thread.Sleep(50)) try { return File.ReadAllText(Dir + "uso.txt").Trim(); } catch (IOException) { } } }
-    static string State() { string[] u = Use.Split(' '); return "used=" + u[0] + " in-use=" + u[1] + " closed=" + (u[1] == "1" ? "0" : "1") + " screen=1 locked=0 received=0"; }
+    static string State() { string[] u = Use.Split(' '); return "used=" + u[0] + " in-use=" + u[1] + " closed=" + (u[1] == "1" ? "0" : "1") + " screen=1 locked=0 sealed=0 received=0"; }
     static int Main(string[] a) {
         Console.OutputEncoding = new UTF8Encoding(false); string all = string.Join(" ", a);
         lock (gate) try { File.AppendAllText(Dir + "adb.log", DateTime.Now.ToString("HH:mm:ss ") + all + "\r\n"); } catch (IOException) { }
@@ -15,7 +15,7 @@ static class Finto {
         if (a[2] == "pull") { File.Copy(Dir + "telefono.jwlibrary", a[4], true); Say(a[3] + ": 1 file pulled, 0 skipped."); return 0; }
         if (a[2] == "push") { File.Copy(a[3], Dir + "ritorno.jwlibrary", true); Say(a[3] + ": 1 file pushed, 0 skipped."); return 0; }
         string c = a[3];
-        if (c.StartsWith("getprop ro.serialno")) Say("FINTO123\nSM-F971B\nGalaxy Z Fold8 di prova");
+        if (c.StartsWith("getprop sys.boot_completed; getprop ro.serialno")) Say("1\nFINTO123\nGalaxy Z Fold8 di prova\nSM-F971B");
         else if (c.StartsWith("pm path org.jw")) Say("package:/data/app/jw/base.apk");
         else if (c.StartsWith("pm path jwlsync")) Say("package:/data/app/aiuto/base.apk\n    versionName=1");
         else if (c.StartsWith("CLASSPATH=")) return Driver();

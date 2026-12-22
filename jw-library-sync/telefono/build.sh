@@ -5,8 +5,9 @@ set -e
 cd "$(dirname "$0")"; export JAVA_TOOL_OPTIONS= _JAVA_OPTIONS=
 SDK=/usr/lib/android-sdk/platforms/android-23/android.jar; OUT=${OUT:-build}; KEY=${1:-$OUT/key.jks}
 rm -rf "$OUT/classes" "$OUT/stubs"; mkdir -p "$OUT/classes" "$OUT/stubs"
-javac -nowarn -source 8 -target 8 -bootclasspath "$SDK" -d "$OUT/stubs" $(find stubs -name '*.java') 2>&1 | grep -vE 'warning|^Note' || true
-javac -nowarn -source 8 -target 8 -bootclasspath "$OUT/stubs:$SDK" -d "$OUT/classes" src/jwlsync/*.java 2>&1 | grep -vE 'warning|^Note' || true
+compile() { javac -nowarn -source 8 -target 8 "$@" 2> "$OUT/messages" || { cat "$OUT/messages"; exit 1; }; }
+compile -bootclasspath "$SDK" -d "$OUT/stubs" $(find stubs -name '*.java')
+compile -bootclasspath "$OUT/stubs:$SDK" -d "$OUT/classes" src/jwlsync/*.java
 dalvik-exchange --dex --min-sdk-version=26 --output="$OUT/classes.dex" "$OUT/classes"
 aapt package -f -M AndroidManifest.xml -I "$SDK" -F "$OUT/helper.unsigned.apk"
 (cd "$OUT" && aapt add helper.unsigned.apk classes.dex > /dev/null)

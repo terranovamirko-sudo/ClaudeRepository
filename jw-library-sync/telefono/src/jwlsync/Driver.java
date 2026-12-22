@@ -19,6 +19,7 @@ import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.ServiceManager;
+import android.os.UserManager;
 import android.view.IWindowManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import java.io.BufferedReader;
@@ -227,6 +228,8 @@ public final class Driver {
     /** Whether JW Library is on the phone's screen and when it last was. Times are the phone's own. */
     private synchronized String state() {
         long now = System.currentTimeMillis();
+        if (!((UserManager) context.getSystemService(Context.USER_SERVICE)).isUserUnlocked()) // it was turned on, and until its owner unlocks it nothing is known about the apps
+            return "now=" + now + " used=0 in-use=0 closed=0 screen=" + (isOn() ? 1 : 0) + " locked=1 sealed=1 received=0";
         UsageStatsManager usage = (UsageStatsManager) context.getSystemService("usagestats");
         if (eventsUntil == 0) {
             UsageStats stats = usage.queryAndAggregateUsageStats(now - 90L * 24 * 3600 * 1000, now).get(JW);
@@ -247,7 +250,7 @@ public final class Driver {
         }
         eventsUntil = now - 5000; // events can be recorded a little late
         return "now=" + now + " used=" + used + " in-use=" + (open.isEmpty() ? 0 : 1) + " closed=" + (open.isEmpty() && !isRecent() ? 1 : 0)
-                + " screen=" + (isOn() ? 1 : 0) + " locked=" + (isLocked() ? 1 : 0) + " received=" + SHARED.lastModified();
+                + " screen=" + (isOn() ? 1 : 0) + " locked=" + (isLocked() ? 1 : 0) + " sealed=0 received=" + SHARED.lastModified();
     }
 
     /** Whether JW Library is among the recent apps, so that the user can go back to the page that was open. */

@@ -350,15 +350,16 @@ namespace JwSync
         {
             if (driver != null && driver.Alive) return true;
             Drop();
-            bool refused = false;
+            bool refused = false, starting = false;
             string otherId = null, otherName = null;
             foreach (Device d in adb.Devices())
             {
                 if (d.State == "unauthorized") refused = true;
                 if (d.State == "offline" && d.Wireless) adb.Run(20, "disconnect", d.Serial);
                 if (d.State != "device") continue;
-                string[] info = adb.Run(20, "-s", d.Serial, "shell", "getprop ro.serialno; getprop ro.product.model; settings get global device_name").Replace("\r", "").Split('\n');
-                string id = info[0].Trim(), name = info.Length > 2 && info[2] != "null" && info[2] != "" ? info[2] : info.Length > 1 ? info[1] : id;
+                string[] info = adb.Run(20, "-s", d.Serial, "shell", "getprop sys.boot_completed; getprop ro.serialno; settings get global device_name 2>&1; getprop ro.product.model").Replace("\r", "").Split('\n');
+                if (info.Length < 4 || info[0] != "1" || info[2].StartsWith("cmd:")) { starting = true; continue; } // not everything answers yet
+                string id = info[1] != "" ? info[1] : info[3], name = info[2] != "null" && info[2] != "" ? info[2] : info[3];
                 if (settings["Telefono"] == "")
                 {
                     Show(Mood.Attention, "Trovato: " + name, "La prima volta unisco note, evidenziazioni, etichette e segnalibri dei due dispositivi, senza cancellare niente. "
@@ -374,6 +375,7 @@ namespace JwSync
                 return true;
             }
             if (refused) Show(Mood.Attention, "Il telefono aspetta una risposta", "Sbloccalo. Alla domanda «Consentire debug USB?» spunta «Consenti sempre da questo computer» e tocca «Consenti».");
+            else if (starting) Show(Mood.Working, "Il telefono si sta accendendo", "Un momento…");
             else if (otherId != null) Show(Mood.Attention, "Questo è un altro telefono",
                 "Finora ho sincronizzato " + settings["Nome"] + ". Se passi a " + otherName + ", le sue note si uniranno a quelle del PC.",
                 new Choice("Passa a questo telefono", () => { engine.Forget(); Choose(otherId, otherName); }));
@@ -447,6 +449,11 @@ namespace JwSync
         {
             if (driver.State.Age > TimeSpan.FromMinutes(5)) driver.Refresh(); // is it still there?
             PhoneState phone = driver.State;
+            if (phone.Sealed)
+            {
+                Show(Mood.Good, "Il telefono si è appena acceso", "Continuo da solo dopo che l'hai sbloccato.");
+                return;
+            }
             long used;
             long.TryParse(settings["Usata"], out used);
             // A backup that the user has shared by hand is good only if JW Library has not been used after it

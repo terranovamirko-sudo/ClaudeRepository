@@ -13,6 +13,7 @@ fi
 echo no | "$T/avdmanager.bat" create avd -n prova -k "$IMG" -d "${DEV:-pixel_5}" 2>&1 | tail -1; now "modello ${DEV:-pixel_5}"
 "$SDK/emulator/emulator.exe" -avd prova -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 4096 -cores 3 > emulator.log 2>&1 &
 for i in $(seq 240); do [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 3; done
-now "acceso: $(timeout 10 adb shell getprop sys.boot_completed 2>&1 | tr -d '\r')"; tail -12 emulator.log; sleep 20
+now "acceso: $(timeout 10 adb shell getprop sys.boot_completed 2>&1 | tr -d '\r')"; tail -2 emulator.log | cut -c1-300
+for i in $(seq 100); do timeout 10 adb shell 'pm path android; settings get global device_name' 2>/dev/null | grep -q package: && break; sleep 3; done; sleep 30; now "risponde: $(timeout 10 adb shell 'uptime; pm path android' 2>&1 | tr -d '\r' | tr '\n' ' ')"
 python .github/prova-completa.py prepara; echo $? > "$RUNNER_TEMP/telefono-pronto"
 wait
