@@ -14,20 +14,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { nome: 37 play come prima, img: 'android-37.0;google_apis_playstore;x86_64', gpu: swiftshader_indirect, mem: 4096, cores: 3 }
-          - { nome: 37 play 8 GB, img: 'android-37.0;google_apis_playstore;x86_64', gpu: swiftshader_indirect, mem: 8192, cores: 4 }
-          - { nome: 37 play swangle, img: 'android-37.0;google_apis_playstore;x86_64', gpu: swangle_indirect, mem: 6144, cores: 4 }
-          - { nome: 37 play lavapipe, img: 'android-37.0;google_apis_playstore;x86_64', gpu: lavapipe, mem: 6144, cores: 4 }
-          - { nome: 37 api, img: 'android-37.0;google_apis;x86_64', gpu: swiftshader_indirect, mem: 6144, cores: 4 }
-          - { nome: 37 api su 2022, img: 'android-37.0;google_apis;x86_64', gpu: swiftshader_indirect, mem: 6144, cores: 4, os: windows-2022 }
-          - { nome: 36 play, img: 'android-36;google_apis_playstore;x86_64', gpu: swiftshader_indirect, mem: 6144, cores: 4 }
-          - { nome: 36 api, img: 'android-36;google_apis;x86_64', gpu: swiftshader_indirect, mem: 6144, cores: 4 }
-          - { nome: 34 api, img: 'android-34;google_apis;x86_64', gpu: swiftshader_indirect, mem: 4096, cores: 4 }
+          - { nome: 37 tre pulsanti, img: 'android-37.0;google_apis_playstore;x86_64', gpu: swiftshader_indirect, mem: 5000, cores: 4, extra: '', nav: '3' }
+          - { nome: 37 senza GLDirectMem, img: 'android-37.0;google_apis_playstore;x86_64', gpu: swiftshader_indirect, mem: 5000, cores: 4, extra: '-feature -GLDirectMem', nav: '' }
+          - { nome: 37 senza SharedSlots, img: 'android-37.0;google_apis_playstore;x86_64', gpu: swiftshader_indirect, mem: 5000, cores: 4, extra: '-feature -HasSharedSlotsHostMemoryAllocator', nav: '' }
+          - { nome: 37 senza tutti e due, img: 'android-37.0;google_apis_playstore;x86_64', gpu: swiftshader_indirect, mem: 5000, cores: 4, extra: '-feature -GLDirectMem,-HasSharedSlotsHostMemoryAllocator', nav: '3' }
+          - { nome: 37 api tre pulsanti, img: 'android-37.0;google_apis;x86_64', gpu: swiftshader_indirect, mem: 5000, cores: 4, extra: '', nav: '3' }
     name: ${{ matrix.nome }}
     steps:
       - uses: actions/checkout@v4
       - name: Prova
         shell: bash
         continue-on-error: true
-        env: { IMG: 'system-images;${{ matrix.img }}', GPU: '${{ matrix.gpu }}', MEM: '${{ matrix.mem }}', CORES: '${{ matrix.cores }}' }
+        env: { IMG: 'system-images;${{ matrix.img }}', GPU: '${{ matrix.gpu }}', MEM: '${{ matrix.mem }}', CORES: '${{ matrix.cores }}', EXTRA: '${{ matrix.extra }}', NAV: '${{ matrix.nav }}' }
         run: tr -d '\r' < .github/prova-telefono.sh > /tmp/t.sh; bash /tmp/t.sh
