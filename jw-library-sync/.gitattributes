@@ -1,0 +1,4 @@
+# Windows needs these files exactly as they are: CRLF line endings, and a UTF-8 mark where there are accented letters.
+*.bat -text
+*.ps1 -text
+*.cs -text
