@@ -9,7 +9,7 @@ jobs:
   prova:
     if: contains(github.event.head_commit.message, 'Windows')
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - name: Prova

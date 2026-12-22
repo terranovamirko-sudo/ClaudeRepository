@@ -19,8 +19,8 @@ $pkg = Get-AppxPackage *45909CDBADF3C*
 Say "pacchetto: $($pkg.PackageFamilyName) $($pkg.Version)"
 $data = "$env:LOCALAPPDATA\Packages\$($pkg.PackageFamilyName)"
 
-$src = 'Sqlite', 'Archivio', 'Unione' | ForEach-Object { "$env:GITHUB_WORKSPACE\jw-library-sync\programma\$_.cs" }
-Add-Type -Path $src -ReferencedAssemblies System.Core
+$src = Get-ChildItem "$env:GITHUB_WORKSPACE\jw-library-sync\programma\*.cs" | ForEach-Object FullName
+Add-Type -Path $src -ReferencedAssemblies System, System.Core, System.Drawing, System.Windows.Forms, System.IO.Compression, System.IO.Compression.FileSystem
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
 Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, UIntPtr e); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);'
 $A = [Windows.Automation.AutomationElement]; $all = [Windows.Automation.Condition]::TrueCondition
@@ -65,7 +65,7 @@ function Write-Note($title, $text, $tag) {
         $n.Guid = [guid]::NewGuid().ToString(); $n.Title = $title; $n.Text = $text; $n.Modified = $n.Created = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
         $a.Notes[$n.Guid] = $n
         if ($tag) { $k = "1|$tag"; if (-not $a.Tags.ContainsKey($k)) { $t = New-Object JwSync.Tag; $t.Type = 1; $t.Name = $tag; $a.Tags[$k] = $t }; $a.Tags[$k].Members.Add("N:" + $n.Guid) }
-        Say "scritte $([JwSync.Archive]::Write($d, $a)) modifiche"
+        [void][JwSync.Archive]::Update($d, [Func[JwSync.Archive, JwSync.Archive]] { param($x) $a })
     } finally { $d.Dispose() }
 }
 Step 'condizioni' {
@@ -75,20 +75,62 @@ Step 'condizioni' {
     if ($b) { Press $b 'Accept'; Start-Sleep 4 } else { Say 'Accept non si attiva' }
     "   finestre: $((Items | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Window' } | ForEach-Object { $_.Current.Name }) -join ' / ')"
 }
-Step 'nota scritta da noi con la app aperta' {
-    DbState 'prima'; Nav 'Personal Study'; "   pagina: $(Page)"
-    Write-Note 'Nota dal telefono 1' 'arrivata con la app aperta' 'Etichetta prova'; Start-Sleep 3; "   subito: $(Page)"
-    Nav 'Home'; Nav 'Personal Study'; "   dopo essere uscito e rientrato: $(Page)"
+
+# ---- our program ----------------------------------------------------------------------------------
+$repo = "$env:GITHUB_WORKSPACE\jw-library-sync"; $home2 = "$env:LOCALAPPDATA\jw-library-sync"
+Add-Type -Namespace W -Name T -MemberDefinition 'public delegate bool F(IntPtr h, IntPtr l); [DllImport("user32.dll")] public static extern bool EnumWindows(F f, IntPtr l); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder t, int n); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder t, int n); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);' -UsingNamespace System.Runtime.InteropServices
+function Windows { $l = New-Object Collections.ArrayList; [void][W.T]::EnumWindows({ param($h, $x) if ([W.T]::IsWindowVisible($h)) { $t = New-Object Text.StringBuilder 200; $c = New-Object Text.StringBuilder 200; [void][W.T]::GetWindowText($h, $t, 200); [void][W.T]::GetClassName($h, $c, 200); $p = 0; [void][W.T]::GetWindowThreadProcessId($h, [ref]$p); if ("$t") { [void]$l.Add("'$t' [$c] $((Get-Process -Id $p -ErrorAction SilentlyContinue).Name)") } }; $true }, [IntPtr]::Zero); $l }
+function Ours { $A::RootElement.FindAll('Children', $all) | Where-Object { $_.Current.Name -eq 'Sincronizza JW Library' -and $_.Current.ClassName -like 'WindowsForms*' } | Select-Object -First 1 }
+function OurTexts { $v = Ours; if ($v) { (($v.FindAll('Descendants', $all) | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'Text|Button|Hyperlink|CheckBox' } | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join ' / ') -replace "\s+", ' ' } else { '(nessuna finestra)' } }
+function OurButton($name) { $b = (Ours).FindAll('Descendants', $all) | Where-Object { $_.Current.Name -eq $name } | Select-Object -First 1; if (-not $b) { Say "MANCA IL PULSANTE $name : $(OurTexts)"; return }; $o = $null; if ($b.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$o)) { $o.Invoke() } else { $r = $b.Current.BoundingRectangle; Click ($r.X + $r.Width / 2) ($r.Y + $r.Height / 2) }; Say "premuto '$name'" }
+function Wait-Text($like, $seconds) { $t0 = Get-Date; $x = Wait-For { $t = OurTexts; if ($t -like "*$like*") { $t } } $seconds; if ($x) { Say "OK      '$like' dopo $([int]((Get-Date) - $t0).TotalSeconds) s: $x" } else { Say "FALLITO '$like' non compare: $(OurTexts)" } }
+function Check($ok, $what) { Say $(if ($ok) { "OK      $what" } else { "FALLITO $what" }) }
+function OurProcesses { Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*avvio.ps1*' } }
+function Titles($file) { $d = New-Object JwSync.Db $file; try { ($d.Query('SELECT Title FROM Note ORDER BY Created') | ForEach-Object { $_[0] }) -join ', ' } finally { $d.Dispose() } }
+function PhoneTitles { $x = [JwSync.Package]::Open('C:\finto\telefono.jwlibrary', 'C:\finto\guarda'); Titles $x }
+function Set-Use($open) { [IO.File]::WriteAllText('C:\finto\uso.txt', "$([long]([DateTime]::UtcNow - [DateTime]'1970-01-01').TotalMilliseconds) $open") }
+function Phone-Note($title) { # the user writes a note on the phone and leaves the app
+    Set-Use 1; $x = [JwSync.Package]::Open('C:\finto\telefono.jwlibrary', 'C:\finto\modifica'); $keep = $db; $script:db = $x; Write-Note $title 'scritta sul telefono: perché è così' 'Dal telefono'; $script:db = $keep
+    [JwSync.Package]::Close('C:\finto\modifica', 'C:\finto\telefono.jwlibrary'); Set-Use 0
 }
-Step 'nota scritta con la app' {
-    Press (Find $null 'Add Note') 'Add Note'; Start-Sleep 4; Tree 60
-    Keys 'Titolo scritto nella app'; Start-Sleep 2; Keys '{TAB}'; Keys 'Testo scritto nella app'; Start-Sleep 3; DbState 'dopo aver scritto'; "   pagina: $(Page)"
+
+Step 'antivirus' {
+    try { Get-MpPreference | ForEach-Object { $_.ExclusionPath } | Where-Object { $_ } | ForEach-Object { Remove-MpPreference -ExclusionPath $_ -ErrorAction Stop }; Set-MpPreference -DisableRealtimeMonitoring $false -DisableScriptScanning $false -DisableIOAVProtection $false -DisableBehaviorMonitoring $false -MAPSReporting Advanced -ErrorAction Stop } catch { Say "impostazioni: $_" }
+    Start-Sleep 5; $m = Get-MpComputerStatus; Say "Defender: servizio=$($m.AMServiceEnabled) tempo reale=$($m.RealTimeProtectionEnabled) comportamento=$($m.BehaviorMonitorEnabled) script=$($m.IoavProtectionEnabled) firme=$($m.AntivirusSignatureLastUpdated)"
 }
-Step 'chiusura' {
-    Press (Find 'Close') 'Close'; foreach ($s in 1, 3, 6, 10) { Start-Sleep $s; Say "processo: $((Get-Process JWLibrary -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id) thread=$($_.Threads.Count) sospesi=$(@($_.Threads | Where-Object WaitReason -eq 'Suspended').Count)" }) -join ',')" }
-    DbState 'app chiusa'
+Step 'primo avvio senza telefono' {
+    DbState 'prima'; "   finestre prima: $((Windows) -join ' ; ')"
+    $t = Get-Date; Start-Process "$repo\avvia.bat"; [void](Wait-For { Ours } 60); Say "finestra dopo $([int]((Get-Date) - $t).TotalMilliseconds) ms"
+    Wait-Text 'Collega il telefono con il cavo' 90; "   finestre: $((Windows) -join ' ; ')"
+    "   processi: $((OurProcesses | ForEach-Object { "$($_.ProcessId)" }) -join ',')  adb: $((Get-Process adb -ErrorAction SilentlyContinue | ForEach-Object Path) -join ',')"; Get-ChildItem "$home2\adb" | ForEach-Object { "   $($_.Name) $($_.Length) firma=$((Get-AuthenticodeSignature $_.FullName).Status)" }
+    $o = $null; [void](Ours).TryGetCurrentPattern([Windows.Automation.WindowPattern]::Pattern, [ref]$o); $o.Close(); [void](Wait-For { -not (OurProcesses) } 20); Start-Sleep 2
+    Check (-not (OurProcesses)) 'chiudendo la finestra prima della configurazione il programma finisce'; Check (-not (Get-Process adb -ErrorAction SilentlyContinue)) 'adb non resta acceso'
 }
-Step 'nota scritta da noi con la app chiusa' {
-    Write-Note 'Nota dal telefono 2' 'arrivata con la app chiusa' 'Etichetta prova'; DbState 'dopo'; Start-JW; Nav 'Personal Study'; "   pagina: $(Page)"; DbState 'app riaperta'
+Step 'prima sincronizzazione con JW Library aperta' {
+    New-Item -ItemType Directory C:\finto -Force | Out-Null; Add-Type -Path "$env:GITHUB_WORKSPACE\.github\finto-telefono.cs" -OutputAssembly C:\finto\adb.exe -OutputType ConsoleApplication; Copy-Item C:\finto\adb.exe "$home2\adb\adb.exe" -Force
+    [JwSync.Package]::Make($db, 'C:\finto\lavoro', 'C:\finto\telefono.jwlibrary', 'Samsung_SM-F971B'); Phone-Note 'Nota dal telefono 1'; Write-Note 'Nota del PC 1' 'scritta sul PC' $null; New-Item C:\finto\collegato -Force | Out-Null
+    "   PC: $(Titles $db)   telefono: $(PhoneTitles)"; Start-Process "$repo\avvia.bat"
+    Wait-Text 'Trovato: Galaxy Z Fold8 di prova' 60; OurButton 'Inizia'; Wait-Text 'Ci sono novità dal telefono' 60; Check ((PhoneTitles) -like '*Nota del PC 1*') "sul telefono: $(PhoneTitles)"
+    OurButton 'Chiudi e riapri JW Library'; Wait-Text 'Telefono e PC hanno le stesse note' 60; Check ((Titles $db) -like '*Nota dal telefono 1*') "sul PC: $(Titles $db)"
+    [void](Wait-For { Win } 30); Start-Sleep 6; Nav 'Personal Study'; $p = Page; Check ($p -like '*Nota dal telefono 1*' -and $p -like '*Nota del PC 1*') "JW Library mostra: $p"
 }
+Step 'automatica, dal telefono, con JW Library chiusa' {
+    Press (Find 'Close') 'Close'; Start-Sleep 3; Phone-Note 'Nota dal telefono 2'; $t = Get-Date; [void](Wait-For { (Titles $db) -like '*Nota dal telefono 2*' } 70); Check ((Titles $db) -like '*Nota dal telefono 2*') "sul PC dopo $([int]((Get-Date) - $t).TotalSeconds) s: $(Titles $db)"
+}
+Step 'automatica, dal PC, scrivendo nella app vera' {
+    Start-JW; Nav 'Personal Study'; $p = Page; Check ($p -like '*Nota dal telefono 2*') "JW Library mostra: $p"
+    Press (Find $null 'Add Note') 'Add Note'; Start-Sleep 4; Keys 'Scritta nella app del PC'; $t = Get-Date; [void](Wait-For { (([JwSync.Archive]::Read([JwSync.Package]::Open('C:\finto\telefono.jwlibrary', 'C:\finto\guarda')).Notes.Values | ForEach-Object { "$($_.Title)$($_.Text)" }) -join ',') -like '*Scritta nella app del PC*' } 80)
+    $n = ([JwSync.Archive]::Read([JwSync.Package]::Open('C:\finto\telefono.jwlibrary', 'C:\finto\guarda')).Notes.Values | ForEach-Object { "$($_.Title)|$($_.Text)" }) -join ', '; Check ($n -like '*Scritta nella app del PC*') "sul telefono dopo $([int]((Get-Date) - $t).TotalSeconds) s: $n"; Say (OurTexts)
+}
+Step 'avvio con Windows' {
+    $l = "$([Environment]::GetFolderPath('Startup'))\Sincronizza JW Library.lnk"; Check (Test-Path $l) 'collegamento in Esecuzione automatica'; if (Test-Path $l) { $k = (New-Object -ComObject WScript.Shell).CreateShortcut($l); "   $($k.TargetPath) $($k.Arguments) $($k.WindowStyle)" }
+    OurProcesses | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; Start-Sleep 2; Start-Process $l; [void](Wait-For { OurProcesses } 30); Start-Sleep 12
+    Check ([bool](OurProcesses)) 'il programma e'' partito'; Check (-not (Ours)) 'senza aprire la finestra'; "   finestre: $((Windows) -join ' ; ')"; Start-Process "$repo\avvia.bat"; Wait-Text 'Telefono e PC hanno le stesse note' 40; "   copie in funzione: $(@(OurProcesses).Count)"
+}
+Step 'antivirus, dopo' {
+    & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File $repo -DisableRemediation | Select-Object -Last 4 | ForEach-Object { "   $_" }
+    & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File $home2 -DisableRemediation | Select-Object -Last 4 | ForEach-Object { "   $_" }
+    $d = Get-MpThreatDetection; Check (-not $d) "nessun avviso di Defender"; $d | ForEach-Object { "   $($_.ThreatID) $($_.Resources -join ' ')" }
+}
+Say 'diario:'; Get-Content "$home2\diario.txt" -Encoding UTF8 | ForEach-Object { "   $_" }; "   copie: $((Get-ChildItem ([Environment]::GetFolderPath('MyDocuments') + '\JW Library - copie di sicurezza') -ErrorAction SilentlyContinue | ForEach-Object Name) -join ' ; ')"
 Say 'fine'

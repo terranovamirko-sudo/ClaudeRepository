@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -56,7 +56,7 @@ namespace JwSync
             Regex hash = new Regex("(\"hash\"\\s*:\\s*\")[^\"]*(\")");
             if (!hash.IsMatch(text)) throw new InvalidDataException("La descrizione del backup è cambiata: manca il codice di controllo.");
             string code = Hash(Path.Combine(folder, Database));
-            File.WriteAllText(description, hash.Replace(text, delegate(Match m) { return m.Groups[1].Value + code + m.Groups[2].Value; }));
+            File.WriteAllText(description, hash.Replace(text, m => m.Groups[1].Value + code + m.Groups[2].Value));
             Zip(file, Directory.GetFiles(folder));
         }
 
@@ -80,7 +80,7 @@ namespace JwSync
                 + "\",\"databaseName\":\"" + Database + "\",\"hash\":\"" + Hash(copy) + "\",\"schemaVersion\":" + version + "}}");
             List<string> files = new List<string>(Directory.GetFiles(work));
             // Pictures and recordings of the playlists live next to the database
-            files.AddRange(Directory.GetFiles(Path.GetDirectoryName(liveDatabase)).Where(delegate(string f) { return !Path.GetFileName(f).StartsWith(Database, StringComparison.OrdinalIgnoreCase); }));
+            files.AddRange(Directory.GetFiles(Path.GetDirectoryName(liveDatabase)).Where(f => !Path.GetFileName(f).StartsWith(Database, StringComparison.OrdinalIgnoreCase)));
             Zip(file, files);
         }
 
@@ -95,7 +95,7 @@ namespace JwSync
         {
             using (SHA256 sha = SHA256.Create())
             using (FileStream stream = File.OpenRead(file))
-                return string.Concat(sha.ComputeHash(stream).Select(delegate(byte b) { return b.ToString("x2"); }));
+                return string.Concat(sha.ComputeHash(stream).Select(b => b.ToString("x2")));
         }
     }
 }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -37,6 +37,7 @@ namespace JwSync
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
             };
+            info.EnvironmentVariables["ANDROID_ADB_SERVER_PORT"] = "5041"; // its own server, apart from the one of other programs
             return Process.Start(info);
         }
 
@@ -46,7 +47,7 @@ namespace JwSync
             using (Process p = Start(arguments))
             {
                 StringBuilder text = new StringBuilder();
-                DataReceivedEventHandler collect = delegate(object o, DataReceivedEventArgs e) { if (e.Data != null) lock (text) text.Append(e.Data).Append('\n'); };
+                DataReceivedEventHandler collect = (o, e) => { if (e.Data != null) lock (text) text.Append(e.Data).Append('\n'); };
                 p.OutputDataReceived += collect;
                 p.ErrorDataReceived += collect;
                 p.BeginOutputReadLine();
@@ -71,33 +72,53 @@ namespace JwSync
                 string[] parts = line.TrimEnd('\r').Split('\t');
                 if (parts.Length == 2) devices.Add(new Device { Serial = parts[0], State = parts[1] });
             }
-            return devices.OrderBy(delegate(Device d) { return d.Wireless ? 1 : 0; }).ToList();
+            return devices.OrderBy(d => d.Wireless ? 1 : 0).ToList();
         }
 
         static string Quote(string s)
         {
             if (s.Length > 0 && s.IndexOfAny(new[] { ' ', '"', '\t' }) < 0) return s;
-            return "\"" + Regex.Replace(s, "(\\\\*)(\"|$)", delegate(Match m) { return m.Groups[1].Value + m.Groups[1].Value + (m.Groups[2].Length > 0 ? "\\\"" : ""); }) + "\"";
+            return "\"" + Regex.Replace(s, "(\\\\*)(\"|$)", m => m.Groups[1].Value + m.Groups[1].Value + (m.Groups[2].Length > 0 ? "\\\"" : "")) + "\"";
         }
     }
 
     /// <summary>What the phone says about JW Library. Times are milliseconds of the phone's own clock.</summary>
     public sealed class PhoneState
     {
-        public long Now, Used, Received;
+        public long Used, Received;
         public bool InUse, ScreenOn;
-        public DateTime Seen = DateTime.UtcNow;
+        long now;
+        readonly DateTime seen = DateTime.UtcNow;
+
+        /// <summary>How old this news is.</summary>
+        public TimeSpan Age { get { return DateTime.UtcNow - seen; } }
+
+        /// <summary>For how long JW Library has not been used on the phone.</summary>
+        public TimeSpan Idle { get { return InUse ? TimeSpan.Zero : TimeSpan.FromMilliseconds(now - Used) + Age; } }
 
         public static PhoneState Parse(string text)
         {
-            Dictionary<string, long> v = text.Split(' ').Select(delegate(string w) { return w.Split('='); }).Where(delegate(string[] w) { return w.Length == 2; })
-                .ToDictionary(delegate(string[] w) { return w[0]; }, delegate(string[] w) { return long.Parse(w[1], CultureInfo.InvariantCulture); });
-            return new PhoneState { Now = v["now"], Used = v["used"], Received = v["received"], InUse = v["in-use"] == 1, ScreenOn = v["screen"] == 1 };
+            Dictionary<string, long> v = text.Split(' ').Select(w => w.Split('=')).Where(w => w.Length == 2)
+                .ToDictionary(w => w[0], w => long.Parse(w[1], CultureInfo.InvariantCulture));
+            return new PhoneState { now = v["now"], Used = v["used"], Received = v["received"], InUse = v["in-use"] == 1, ScreenOn = v["screen"] == 1 };
         }
     }
 
+    /// <summary>What a synchronization needs from the phone.</summary>
+    public interface IPhone
+    {
+        /// <summary>Has JW Library make a backup and copies it to the PC.</summary>
+        void Export(string file);
+        /// <summary>Copies the backup that the user has shared by hand with our helper.</summary>
+        void Take(string file);
+        /// <summary>Has JW Library replace its data with a backup.</summary>
+        void Restore(string file);
+        /// <summary>Frees the phone at the end.</summary>
+        void Close();
+    }
+
     /// <summary>A conversation with our helper on the phone (telefono/src/jwlsync/Driver.java).</summary>
-    public sealed class Driver : IDisposable
+    public sealed class Driver : IPhone, IDisposable
     {
         public const string Package = "jwlsync.helper", Version = "1", JwLibrary = "org.jw.jwlibrary.mobile";
         const string Return = "/sdcard/Android/data/" + JwLibrary + "/files/sincronizza/ritorno.jwlibrary";
@@ -118,13 +139,13 @@ namespace JwSync
             Serial = serial;
             string path = Prepare(apk);
             process = adb.Start("-s", serial, "shell", "CLASSPATH=" + path + " app_process / jwlsync.Driver " + Pace);
-            process.OutputDataReceived += delegate(object o, DataReceivedEventArgs e) { Receive(e.Data); };
-            process.ErrorDataReceived += delegate(object o, DataReceivedEventArgs e) { if (e.Data != null) Note(e.Data); };
+            process.OutputDataReceived += (o, e) => { Receive(e.Data); };
+            process.ErrorDataReceived += (o, e) => { if (e.Data != null) Note(e.Data); };
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
             string hello = Next(30);
             if (!hello.StartsWith("ready")) throw new PhoneException("no-driver", hello);
-            State = PhoneState.Parse(Ask("state", 30));
+            Refresh();
         }
 
         /// <summary>Installs our helper if it is missing or old, and returns where the phone keeps it.</summary>
@@ -154,10 +175,8 @@ namespace JwSync
         /// <summary>Everything the phone wrote, to understand a problem.</summary>
         public string Log { get { lock (log) return log.ToString(); } }
 
-        /// <summary>Has JW Library make a backup and copies it to the PC.</summary>
         public void Export(string file) { Fetch(Ask("export", 200), file); }
 
-        /// <summary>Copies the backup that the user has shared by hand with our helper.</summary>
         public void Take(string file) { Fetch(Ask("received", 30), file); }
 
         void Fetch(string answer, string file)
@@ -167,7 +186,6 @@ namespace JwSync
                 throw new PhoneException("copy", "la copia del backup non è completa");
         }
 
-        /// <summary>Has JW Library replace its data with a backup.</summary>
         public void Restore(string file)
         {
             Shell("mkdir -p " + Return.Substring(0, Return.LastIndexOf('/')));
@@ -175,13 +193,15 @@ namespace JwSync
             Ask("restore", 250);
         }
 
-        /// <summary>Closes the hidden display and refreshes <see cref="State"/>.</summary>
         public void Close()
         {
             Ask("close", 30);
             Thread.Sleep(2000); // the phone notes that the app was closed a moment later
-            State = PhoneState.Parse(Ask("state", 30));
+            Refresh();
         }
+
+        /// <summary>Asks for the latest news now, which also shows whether the phone is still there.</summary>
+        public void Refresh() { State = PhoneState.Parse(Ask("state", 20)); }
 
         void Copy(string verb, string from, string to)
         {

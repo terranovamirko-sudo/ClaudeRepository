@@ -32,5 +32,5 @@ jobs:
           DEV=$(avdmanager list device -c | grep -E '^pixel_.*fold$' | tail -1); echo no | avdmanager create avd -n prova -k "$IMG" -d "${DEV:-pixel_7}" 2>&1 | tail -1
           nohup emulator -avd prova -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 5000 -cores 4 -change-locale it-IT > emulator.log 2>&1 &
           sleep 5; pgrep -f qemu-system > /dev/null || { cat emulator.log; exit 1; }
-          timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'; sleep 15; tail -3 emulator.log
+          for i in $(seq 130); do [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 3; done; sleep 15; tail -3 emulator.log
           python3 .github/prova-android.py jw-library-sync/programma/telefono.apk

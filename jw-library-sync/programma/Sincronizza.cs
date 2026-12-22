@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -29,13 +29,13 @@ namespace JwSync
     /// </summary>
     public sealed class Engine
     {
-        readonly string folder, copies, pc, device;
+        readonly string folder, copies, pc, pcName;
         readonly Func<bool> pcAppIsOpen;
         bool deletionsConfirmed;
 
-        public Engine(string folder, string copies, string pcDatabase, string device, Func<bool> pcAppIsOpen)
+        public Engine(string folder, string copies, string pcDatabase, string pcName, Func<bool> pcAppIsOpen)
         {
-            this.folder = folder; this.copies = copies; this.device = device; this.pcAppIsOpen = pcAppIsOpen;
+            this.folder = folder; this.copies = copies; this.pcName = pcName; this.pcAppIsOpen = pcAppIsOpen;
             pc = pcDatabase;
             Directory.CreateDirectory(folder);
         }
@@ -76,7 +76,7 @@ namespace JwSync
 
         /// <summary>Takes the phone's notes, gives it what is new on the PC, and checks that it really arrived.</summary>
         /// <param name="shared">Whether the user has already shared a backup by hand, because it cannot be done automatically.</param>
-        public void SyncPhone(Driver driver, Report report, bool shared = false)
+        public void SyncPhone(IPhone mobile, Report report, bool shared = false)
         {
             string received = Path.Combine(Work, "telefono.jwlibrary"), sent = Path.Combine(Work, "ritorno.jwlibrary");
             string unpacked = Path.Combine(Work, "telefono"), pcCopy = Path.Combine(Work, "pc.db");
@@ -86,7 +86,7 @@ namespace JwSync
                 Archive start = Load(Common), onPc = null, phone;
                 for (int pass = 0; ; pass++)
                 {
-                    if (shared) driver.Take(received); else driver.Export(received);
+                    if (shared) mobile.Take(received); else mobile.Export(received);
                     string db = Package.Open(received, unpacked);
                     phone = Archive.Read(db);
                     if (pass == 0)
@@ -104,14 +104,14 @@ namespace JwSync
                         if (pass == 2) throw new PhoneException("not-kept", "JW Library sul telefono non conserva tutte le modifiche");
                         if (pass == 0)
                         {
-                            Keep(delegate(string f) { File.Copy(received, f, true); }, "telefono");
+                            Keep(f => { File.Copy(received, f, true); }, "telefono");
                             report.ToPhone += Difference(phone, merged);
                             report.Doubled += merger.Doubled;
                             report.Replaced.AddRange(merger.Replaced);
                         }
-                        using (Db copy = new Db(db)) Archive.Update(copy, delegate(Archive a) { return merged; });
+                        using (Db copy = new Db(db)) Archive.Update(copy, a => merged);
                         Package.Close(unpacked, sent);
-                        driver.Restore(sent);
+                        mobile.Restore(sent);
                         if (!shared) continue; // look again at what the phone has now
                     }
                     // The phone has everything the PC had: from here on that is what they have in common
@@ -123,7 +123,7 @@ namespace JwSync
             }
             finally
             {
-                try { if (driver.Alive) driver.Close(); } catch (PhoneException) { }
+                try { mobile.Close(); } catch (PhoneException) { }
                 try { Directory.Delete(Work, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             }
         }
@@ -139,8 +139,8 @@ namespace JwSync
             {
                 // The app would not show the changes, and could write an old text over a new one
                 if (pcAppIsOpen()) return false;
-                Keep(delegate(string f) { Package.Make(pc, Path.Combine(folder, "copia"), f, device); Directory.Delete(Path.Combine(folder, "copia"), true); }, "PC");
-                using (Db live = new Db(pc)) Archive.Update(live, delegate(Archive a) { return Merger.Merge(start, phone, a, out merger); });
+                Keep(f => { Package.Make(pc, Path.Combine(folder, "copia"), f, pcName); Directory.Delete(Path.Combine(folder, "copia"), true); }, "PC");
+                using (Db live = new Db(pc)) Archive.Update(live, a => Merger.Merge(start, phone, a, out merger));
                 report.ToPc += Difference(now, merged);
                 foreach (string text in merger.Replaced) if (!report.Replaced.Contains(text)) report.Replaced.Add(text);
                 report.Doubled = Math.Max(report.Doubled, merger.Doubled);
@@ -167,7 +167,7 @@ namespace JwSync
         {
             HashSet<string> lines = new HashSet<string>(before.Print().Split('\n')), other = new HashSet<string>(after.Print().Split('\n'));
             HashSet<string> keys = new HashSet<string>();
-            foreach (string line in lines.Where(delegate(string l) { return !other.Contains(l); }).Concat(other.Where(delegate(string l) { return !lines.Contains(l); })))
+            foreach (string line in lines.Where(l => !other.Contains(l)).Concat(other.Where(l => !lines.Contains(l))))
                 if (line.Length > 0 && line[0] != 'T') keys.Add(line.Substring(0, line.IndexOf(" = ", StringComparison.Ordinal)));
             return Math.Max(keys.Count, 1);
         }
@@ -190,7 +190,7 @@ namespace JwSync
             Directory.CreateDirectory(copies);
             string first = Path.Combine(copies, FirstCopy + " - " + side + ".jwlibrary");
             save(File.Exists(first) ? Path.Combine(copies, DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss") + " - " + side + ".jwlibrary") : first);
-            foreach (string old in Directory.GetFiles(copies, "????-??-?? ??.??.?? - *.jwlibrary").OrderByDescending(delegate(string f) { return Path.GetFileName(f); }).Skip(60)) File.Delete(old);
+            foreach (string old in Directory.GetFiles(copies, "????-??-?? ??.??.?? - *.jwlibrary").OrderByDescending(f => Path.GetFileName(f)).Skip(60)) File.Delete(old);
         }
 
         /// <summary>Writes the texts that were replaced to a file that the user can read, and returns its path.</summary>

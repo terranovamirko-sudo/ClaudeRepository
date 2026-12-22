@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
@@ -29,7 +29,7 @@ namespace JwSync
         /// <summary>How many notes and highlights of the last synchronization are no longer there.</summary>
         public static int Missing(Archive start, Archive side)
         {
-            return start.Notes.Keys.Count(delegate(string k) { return !side.Notes.ContainsKey(k); }) + start.Marks.Keys.Count(delegate(string k) { return !side.Marks.ContainsKey(k); });
+            return start.Notes.Keys.Count(k => !side.Notes.ContainsKey(k)) + start.Marks.Keys.Count(k => !side.Marks.ContainsKey(k));
         }
 
         void Run(bool first)
@@ -37,11 +37,10 @@ namespace JwSync
             foreach (Archive a in new[] { phone, pc, start })
                 foreach (Place p in a.Places.Values) if (!result.Places.ContainsKey(p.Key)) result.Places[p.Key] = p;
 
-            Join(start.Marks, phone.Marks, pc.Marks, result.Marks, delegate(Mark s, Mark a, Mark b) { return a.Copy(); });
+            Join(start.Marks, phone.Marks, pc.Marks, result.Marks, (s, a, b) => a.Copy());
             List<Note> doubles = new List<Note>();
             Dictionary<string, string> doubleOf = new Dictionary<string, string>();
-            Join(start.Notes, Fresh(phone.Notes), Fresh(pc.Notes), result.Notes, delegate(Note s, Note a, Note b)
-            {
+            Join(start.Notes, Fresh(phone.Notes), Fresh(pc.Notes), result.Notes, (s, a, b) => {
                 bool phoneIsNewer = a.ModifiedTime >= b.ModifiedTime;
                 Note newer = phoneIsNewer ? a : b, older = phoneIsNewer ? b : a;
                 if (!older.SameWords(newer) && (s == null || !older.SameWords(s)))
@@ -72,8 +71,7 @@ namespace JwSync
             }
             JoinOverlaps();
             JoinBookmarks();
-            Join(start.Answers, phone.Answers, pc.Answers, result.Answers, delegate(Answer s, Answer a, Answer b)
-            {
+            Join(start.Answers, phone.Answers, pc.Answers, result.Answers, (s, a, b) => {
                 string x = a.Text ?? "", y = b.Text ?? "";
                 if (y.Contains(x)) return b;
                 if (!x.Contains(y)) Replaced.Add("Risposta scritta sul PC in una pubblicazione:\r\n" + y);
@@ -125,8 +123,8 @@ namespace JwSync
             {
                 again = false;
                 Dictionary<string, List<Mark>> byBlock = new Dictionary<string, List<Mark>>();
-                foreach (Mark m in result.Marks.Values.Where(delegate(Mark x) { return x.Color != 0; }).OrderBy(delegate(Mark x) { return x.Guid; }, StringComparer.Ordinal))
-                    foreach (string block in m.Ranges.Select(delegate(Range r) { return m.Place + "/" + r.BlockType + "/" + r.Block; }).Distinct())
+                foreach (Mark m in result.Marks.Values.Where(x => x.Color != 0).OrderBy(x => x.Guid, StringComparer.Ordinal))
+                    foreach (string block in m.Ranges.Select(r => m.Place + "/" + r.BlockType + "/" + r.Block).Distinct())
                     {
                         List<Mark> list;
                         if (!byBlock.TryGetValue(block, out list)) byBlock[block] = list = new List<Mark>();
@@ -182,7 +180,7 @@ namespace JwSync
             }
             result.Marks[keep.Guid] = whole;
             result.Marks.Remove(drop.Guid);
-            foreach (Note n in result.Notes.Values.Where(delegate(Note x) { return x.Mark == drop.Guid; }).ToList())
+            foreach (Note n in result.Notes.Values.Where(x => x.Mark == drop.Guid).ToList())
             {
                 Note moved = n.Copy();
                 moved.Mark = keep.Guid;
@@ -195,11 +193,11 @@ namespace JwSync
         void JoinBookmarks()
         {
             List<Bookmark> waiting = new List<Bookmark>();
-            Join(start.Bookmarks, phone.Bookmarks, pc.Bookmarks, result.Bookmarks, delegate(Bookmark s, Bookmark a, Bookmark b) { waiting.Add(b); return a; });
+            Join(start.Bookmarks, phone.Bookmarks, pc.Bookmarks, result.Bookmarks, (s, a, b) => { waiting.Add(b); return a; });
             foreach (Bookmark b in waiting)
             {
                 // Both devices used the same slot: the one of the PC moves to a free slot, if there is one
-                if (result.Bookmarks.Values.Any(delegate(Bookmark x) { return x.Publication == b.Publication && x.Content == b.Content; })) continue;
+                if (result.Bookmarks.Values.Any(x => x.Publication == b.Publication && x.Content == b.Content)) continue;
                 Bookmark moved = b.Copy();
                 for (moved.Slot = 0; moved.Slot < 10 && result.Bookmarks.ContainsKey(moved.Key);) moved.Slot++;
                 if (moved.Slot < 10) result.Bookmarks[moved.Key] = moved;
@@ -217,8 +215,7 @@ namespace JwSync
                 start.Tags.TryGetValue(key, out s); phone.Tags.TryGetValue(key, out a); pc.Tags.TryGetValue(key, out b);
                 List<string> none = new List<string>(), sm = s == null ? none : s.Members, am = a == null ? none : a.Members, bm = b == null ? none : b.Members;
                 HashSet<string> inStart = new HashSet<string>(sm), inPhone = new HashSet<string>(am), inPc = new HashSet<string>(bm);
-                HashSet<string> keep = new HashSet<string>(inPhone.Union(inPc).Where(delegate(string m)
-                {
+                HashSet<string> keep = new HashSet<string>(inPhone.Union(inPc).Where(m => {
                     bool chosen = inPhone.Contains(m) && inPc.Contains(m) || !inStart.Contains(m);
                     return chosen && (m[0] != 'N' || result.Notes.ContainsKey(m.Substring(2)));
                 }));

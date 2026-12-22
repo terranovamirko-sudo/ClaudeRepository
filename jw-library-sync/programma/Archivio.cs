@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -18,7 +18,7 @@ namespace JwSync
             Values = values;
             Title = title;
             // Empty and zero both mean "not used"
-            string[] parts = values.Select(delegate(object v) { return v == null || v.Equals(0L) ? "" : Convert.ToString(v, CultureInfo.InvariantCulture); }).ToArray();
+            string[] parts = values.Select(v => v == null || v.Equals(0L) ? "" : Convert.ToString(v, CultureInfo.InvariantCulture)).ToArray();
             // A Bible chapter is known by book, chapter, Bible and language: the database does not allow two of them
             if (parts[0] != "" && parts[1] != "" && parts[5] != "") parts[2] = parts[3] = parts[4] = parts[8] = parts[9] = "";
             Key = string.Join("|", parts);
@@ -64,7 +64,7 @@ namespace JwSync
             get
             {
                 return Join(Place, Color, Style, Version) + string.Join(",", Ranges
-                    .Select(delegate(Range r) { return Join(r.BlockType, r.Block, r.Start, r.End); }).OrderBy(delegate(string s) { return s; }, StringComparer.Ordinal));
+                    .Select(r => Join(r.BlockType, r.Block, r.Start, r.End)).OrderBy(s => s, StringComparer.Ordinal));
             }
         }
 
@@ -150,7 +150,7 @@ namespace JwSync
             Dictionary<long, Tag> tags = new Dictionary<long, Tag>();
 
             HashSet<string> has = db.Columns("Location");
-            string columns = string.Join(", ", Place.Columns.Select(delegate(string c) { return has.Contains(c) ? c : "NULL"; }));
+            string columns = string.Join(", ", Place.Columns.Select(c => has.Contains(c) ? c : "NULL"));
             foreach (object[] r in db.Query("SELECT LocationId, Title, " + columns + " FROM Location ORDER BY LocationId"))
             {
                 Place p = new Place(r.Skip(2).ToArray(), (string)r[1]);
@@ -214,14 +214,14 @@ namespace JwSync
         {
             StringBuilder text = new StringBuilder();
             Print(text, "M", Marks); Print(text, "N", Notes); Print(text, "B", Bookmarks); Print(text, "A", Answers);
-            foreach (string key in Tags.Keys.OrderBy(delegate(string k) { return k; }, StringComparer.Ordinal))
+            foreach (string key in Tags.Keys.OrderBy(k => k, StringComparer.Ordinal))
                 text.Append("T ").Append(key).Append(" = ").Append(string.Join(", ", Tags[key].Members)).Append('\n');
             return text.ToString();
         }
 
         static void Print<T>(StringBuilder text, string kind, Dictionary<string, T> items) where T : Item
         {
-            foreach (string key in items.Keys.OrderBy(delegate(string k) { return k; }, StringComparer.Ordinal))
+            foreach (string key in items.Keys.OrderBy(k => k, StringComparer.Ordinal))
                 text.Append(kind).Append(' ').Append(key).Append(" = ").Append(items[key].Content).Append('\n');
         }
 
@@ -269,15 +269,15 @@ namespace JwSync
             this.db = db; this.now = now; this.wanted = wanted;
             locationColumns = db.Columns("Location");
             noteColumns = db.Columns("Note");
-            string columns = string.Join(", ", Place.Columns.Select(delegate(string c) { return locationColumns.Contains(c) ? c : "NULL"; }));
+            string columns = string.Join(", ", Place.Columns.Select(c => locationColumns.Contains(c) ? c : "NULL"));
             foreach (object[] r in db.Query("SELECT LocationId, " + columns + " FROM Location ORDER BY LocationId DESC"))
                 places[new Place(r.Skip(1).ToArray(), null).Key] = (long)r[0];
         }
 
         public void Run()
         {
-            Dictionary<string, long> marks = now.Marks.ToDictionary(delegate(KeyValuePair<string, Mark> m) { return m.Key; }, delegate(KeyValuePair<string, Mark> m) { return m.Value.Row; });
-            Dictionary<string, long> notes = now.Notes.ToDictionary(delegate(KeyValuePair<string, Note> n) { return n.Key; }, delegate(KeyValuePair<string, Note> n) { return n.Value.Row; });
+            Dictionary<string, long> marks = now.Marks.ToDictionary(m => m.Key, m => m.Value.Row);
+            Dictionary<string, long> notes = now.Notes.ToDictionary(n => n.Key, n => n.Value.Row);
 
             foreach (Mark m in wanted.Marks.Values)
             {
@@ -387,7 +387,7 @@ namespace JwSync
                 columns.Add(Place.Columns[i]);
                 values.Add(p.Values[i]);
             }
-            id = db.Insert("INSERT INTO Location(" + string.Join(", ", columns) + ") VALUES(" + string.Join(",", columns.Select(delegate(string c) { return "?"; })) + ")", values.ToArray());
+            id = db.Insert("INSERT INTO Location(" + string.Join(", ", columns) + ") VALUES(" + string.Join(",", columns.Select(c => "?")) + ")", values.ToArray());
             places[key] = id;
             return id;
         }
