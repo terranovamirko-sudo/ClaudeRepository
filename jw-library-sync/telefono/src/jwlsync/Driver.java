@@ -316,6 +316,7 @@ public final class Driver {
         for (long end = deadline(45); ; ) {
             List<AccessibilityNodeInfo> nodes = look();
             if ((item = Ui.byText(nodes, JW, create)) != null) break;
+            if (Ui.byId(nodes, JW, "terms_of_use_title") != null) throw new Stop("terms", "JW Library is waiting for the user to accept its terms");
             if ((found = Ui.byId(nodes, JW, "action_backup_restore")) != null) tap("menu", found);
             else if ((found = Ui.byId(nodes, JW, "nav_personal_study")) != null) tap("personal-study", found);
             else if (System.currentTimeMillis() - known > 5000 * pace) { // an open note, a message, a page without the menu
