@@ -1,0 +1,33 @@
+# Temporary: removed once the phone part has been tried on recent versions of Android.
+name: Prova temporanea Android
+on:
+  push:
+    branches: [claude/awesome-mccarthy-d8hv3t]
+permissions:
+  contents: read
+jobs:
+  prova:
+    if: contains(github.event.head_commit.message, 'Android')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ['37', '36']
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prova
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm; ls -la /dev/kvm; df -h / /mnt | cat
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          sdkmanager --list 2>/dev/null | grep -oE 'system-images;android-3[67][^ ]*;[^ ]*;x86_64' | sort -u | tee images.txt
+          IMG=$(grep -E 'android-${{ matrix.api }}(\.0)?;google_apis_playstore;x86_64' images.txt | head -1); [ -z "$IMG" ] && IMG=$(grep -E 'android-${{ matrix.api }}[^;]*;google_apis_playstore' images.txt | head -1); [ -z "$IMG" ] && IMG=$(grep -E 'android-${{ matrix.api }}' images.txt | head -1)
+          echo "immagine: $IMG"; [ -z "$IMG" ] && exit 1
+          (yes | sdkmanager --install "$IMG" emulator platform-tools 2>&1 | tail -2) &
+          curl -sSL -o jw.apk https://cfp2.jw-cdn.org/a/4e11804/16/o/jwlb_E.apk; md5sum jw.apk; wait
+          adb version | head -2; emulator -version | head -1; avdmanager list device -c | grep -iE 'fold' | tr '\n' ' '
+          DEV=$(avdmanager list device -c | grep -E '^pixel_.*fold$' | tail -1); echo no | avdmanager create avd -n prova -k "$IMG" -d "${DEV:-pixel_7}" 2>&1 | tail -1
+          nohup emulator -avd prova -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 5000 -cores 4 -change-locale it-IT > emulator.log 2>&1 &
+          timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'; sleep 15; tail -3 emulator.log
+          python3 .github/prova-android.py jw-library-sync/programma/telefono.apk

@@ -226,24 +226,27 @@ namespace JwSync
         }
 
         /// <summary>
-        /// Changes the database so that it holds exactly what is in <paramref name="wanted"/>, touching only the rows that differ.
-        /// Either everything is written, checked by reading it again, or nothing is.
+        /// Changes the database so that it holds exactly what <paramref name="change"/> makes of its content, touching only
+        /// the rows that differ. The database is locked from reading to writing, so nothing that the app writes meanwhile is
+        /// lost. Either everything is written, and checked by reading it again, or nothing is.
         /// </summary>
-        public static int Write(Db db, Archive wanted)
+        public static Archive Update(Db db, Func<Archive, Archive> change)
         {
             db.Query("PRAGMA foreign_keys=ON");
             db.Query("BEGIN IMMEDIATE");
             try
             {
-                Archive now = Read(db);
-                if (now.Print() == wanted.Print()) { db.Query("ROLLBACK"); return 0; }
-                int broken = db.Query("PRAGMA foreign_key_check").Count;
-                int changes = new ArchiveWriter(db, now, wanted).Run();
-                if (db.Query("PRAGMA foreign_key_check").Count > broken) throw new InvalidOperationException("Collegamenti non validi dopo la scrittura.");
-                string got = Read(db).Print(), expected = wanted.Print();
-                if (got != expected) throw new InvalidOperationException("Il contenuto riletto non corrisponde a quello scritto.");
+                Archive now = Read(db), wanted = change(now);
+                string expected = wanted.Print();
+                if (now.Print() != expected)
+                {
+                    int broken = db.Query("PRAGMA foreign_key_check").Count;
+                    new ArchiveWriter(db, now, wanted).Run();
+                    if (db.Query("PRAGMA foreign_key_check").Count > broken) throw new InvalidOperationException("Collegamenti non validi dopo la scrittura.");
+                    if (Read(db).Print() != expected) throw new InvalidOperationException("Il contenuto riletto non corrisponde a quello scritto.");
+                }
                 db.Query("COMMIT");
-                return changes;
+                return wanted;
             }
             catch
             {
@@ -260,7 +263,6 @@ namespace JwSync
         readonly Archive now, wanted;
         readonly Dictionary<string, long> places = new Dictionary<string, long>();
         readonly HashSet<string> locationColumns, noteColumns;
-        int changes;
 
         public ArchiveWriter(Db db, Archive now, Archive wanted)
         {
@@ -272,7 +274,7 @@ namespace JwSync
                 places[new Place(r.Skip(1).ToArray(), null).Key] = (long)r[0];
         }
 
-        public int Run()
+        public void Run()
         {
             Dictionary<string, long> marks = now.Marks.ToDictionary(delegate(KeyValuePair<string, Mark> m) { return m.Key; }, delegate(KeyValuePair<string, Mark> m) { return m.Value.Row; });
             Dictionary<string, long> notes = now.Notes.ToDictionary(delegate(KeyValuePair<string, Note> n) { return n.Key; }, delegate(KeyValuePair<string, Note> n) { return n.Value.Row; });
@@ -289,7 +291,6 @@ namespace JwSync
                 }
                 foreach (Range r in m.Ranges)
                     db.Run("INSERT INTO BlockRange(BlockType, Identifier, StartToken, EndToken, UserMarkId) VALUES(?,?,?,?,?)", r.BlockType, r.Block, r.Start, r.End, marks[m.Guid]);
-                changes++;
             }
             foreach (Note n in wanted.Notes.Values)
             {
@@ -305,7 +306,6 @@ namespace JwSync
                         n.Guid, mark, place, n.Title, n.Text, n.Modified, n.BlockType, n.Block);
                     if (noteColumns.Contains("Created")) db.Run("UPDATE Note SET Created=? WHERE NoteId=?", n.Created ?? n.Modified, notes[n.Guid]);
                 }
-                changes++;
             }
             WriteTags(notes);
             foreach (Note n in now.Notes.Values)
@@ -313,21 +313,18 @@ namespace JwSync
                 if (wanted.Notes.ContainsKey(n.Guid)) continue;
                 db.Run("DELETE FROM TagMap WHERE NoteId=?", n.Row);
                 db.Run("DELETE FROM Note WHERE NoteId=?", n.Row);
-                changes++;
             }
             foreach (Mark m in now.Marks.Values)
             {
                 if (wanted.Marks.ContainsKey(m.Guid)) continue;
                 db.Run("DELETE FROM BlockRange WHERE UserMarkId=?", m.Row);
                 db.Run("DELETE FROM UserMark WHERE UserMarkId=?", m.Row);
-                changes++;
             }
             foreach (Bookmark b in now.Bookmarks.Values)
             {
                 Bookmark next;
                 if (wanted.Bookmarks.TryGetValue(b.Key, out next) && next.Content == b.Content) continue;
                 db.Run("DELETE FROM Bookmark WHERE BookmarkId=?", b.Row);
-                changes++;
             }
             foreach (Bookmark b in wanted.Bookmarks.Values)
             {
@@ -335,13 +332,11 @@ namespace JwSync
                 if (now.Bookmarks.TryGetValue(b.Key, out old) && old.Content == b.Content) continue;
                 db.Run("INSERT INTO Bookmark(LocationId, PublicationLocationId, Slot, Title, Snippet, BlockType, BlockIdentifier) VALUES(?,?,?,?,?,?,?)",
                     PlaceId(b.Place), PlaceId(b.Publication), b.Slot, b.Title, b.Snippet, b.BlockType, b.Block);
-                changes++;
             }
             foreach (Answer f in now.Answers.Values)
             {
                 if (wanted.Answers.ContainsKey(f.Key)) continue;
                 db.Run("DELETE FROM InputField WHERE LocationId=? AND TextTag=?", f.Row, f.Box);
-                changes++;
             }
             foreach (Answer f in wanted.Answers.Values)
             {
@@ -349,9 +344,7 @@ namespace JwSync
                 if (now.Answers.TryGetValue(f.Key, out old) && old.Content == f.Content) continue;
                 if (old != null) db.Run("UPDATE InputField SET Value=? WHERE LocationId=? AND TextTag=?", f.Text, old.Row, f.Box);
                 else db.Run("INSERT INTO InputField(LocationId, TextTag, Value) VALUES(?,?,?)", PlaceId(f.Place), f.Box, f.Text);
-                changes++;
             }
-            return changes;
         }
 
         void WriteTags(Dictionary<string, long> notes)
@@ -361,7 +354,6 @@ namespace JwSync
                 if (wanted.Tags.ContainsKey(t.Key)) continue;
                 db.Run("DELETE FROM TagMap WHERE TagId=?", t.Row);
                 db.Run("DELETE FROM Tag WHERE TagId=?", t.Row);
-                changes++;
             }
             foreach (Tag t in wanted.Tags.Values)
             {
@@ -377,7 +369,6 @@ namespace JwSync
                     bool note = t.Members[i][0] == 'N';
                     db.Run("INSERT INTO TagMap(NoteId, LocationId, TagId, Position) VALUES(?,?,?,?)", note ? (object)notes[member] : null, note ? null : (object)PlaceId(member), id, i);
                 }
-                changes++;
             }
         }
 

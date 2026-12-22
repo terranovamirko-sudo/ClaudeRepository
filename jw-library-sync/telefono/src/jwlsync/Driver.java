@@ -1,0 +1,355 @@
+package jwlsync;
+
+import android.app.usage.UsageEvents;
+import android.app.usage.UsageStats;
+import android.app.usage.UsageStatsManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.res.Configuration;
+import android.content.res.Resources;
+import android.graphics.PixelFormat;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
+import android.media.Image;
+import android.media.ImageReader;
+import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.view.accessibility.AccessibilityNodeInfo;
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.PrintStream;
+import java.lang.reflect.Constructor;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+/**
+ * Runs on the phone as the adb shell user, started by the PC with app_process. It opens JW Library
+ * on a hidden display and uses the app's own "Create backup" and "Restore backup" commands, so the
+ * phone's screen stays free and the app's private files are never touched.
+ *
+ * It reads one command per line and answers with one line that starts with "ok" or "error". In
+ * between it can write "step ..." and the contents of the hidden display, for diagnosis, and it
+ * writes "state ..." whenever JW Library is opened or left, or the screen goes on or off.
+ */
+public final class Driver {
+    private static final String JW = "org.jw.jwlibrary.mobile";
+    private static final String HELPER = "jwlsync.helper", HELPER_LABEL = "Sincronizza con il PC";
+    private static final File RECEIVED = new File("/sdcard/Android/data/" + HELPER + "/files/ricevuto.jwlibrary");
+    /** Where the PC puts an archive for JW Library: the only folder that both the shell and the app can use. */
+    private static final File RETURN = new File("/sdcard/Android/data/" + JW + "/files/sincronizza/ritorno.jwlibrary");
+    /** Some share sheets show only a few apps until this is tapped. */
+    private static final Set<String> MORE = new HashSet<>(Arrays.asList("Altro", "Altre app", "Mostra tutto", "More", "More apps", "Show all"));
+    private static final int WIDTH = 720, HEIGHT = 1600, DPI = 280;
+
+    /** A step that could not be completed. The code tells the PC what to do. */
+    private static final class Stop extends Exception {
+        final String code;
+        Stop(String code, String message) { super(message); this.code = code; }
+    }
+
+    private final PrintStream out;
+    private final Context context;
+    private final HandlerThread images = new HandlerThread("images");
+    private Ui ui;
+    private ImageReader reader;
+    private VirtualDisplay display;
+    private PowerManager.WakeLock awake;
+    private volatile boolean busy;
+    private final Set<String> open = new HashSet<>(); // JW Library's activities now on the screen
+    private long eventsUntil, used;
+    private long pace = 1; // waiting times are multiplied by this on slow test machines
+    private long hold = 0; // for tests: wait this long before confirming a restore
+
+    private Driver(PrintStream out) throws Exception {
+        this.out = out;
+        this.context = ShellContext.create();
+        images.start();
+    }
+
+    public static void main(String[] args) throws Exception {
+        PrintStream out = new PrintStream(System.out, true, "UTF-8");
+        Looper.prepareMainLooper();
+        final Driver driver = new Driver(out);
+        if (args.length > 0) driver.pace = Long.parseLong(args[0]);
+        if (args.length > 1) driver.hold = Long.parseLong(args[1]);
+        out.println("ready android=" + Build.VERSION.SDK_INT + " model=" + Build.MODEL);
+        Thread watcher = new Thread() { @Override public void run() { driver.watch(); } };
+        watcher.setDaemon(true);
+        watcher.start();
+        BufferedReader in = new BufferedReader(new InputStreamReader(System.in, "UTF-8"));
+        try {
+            for (String line; (line = in.readLine()) != null; ) { // null: the PC is gone
+                String command = line.trim();
+                if (command.isEmpty()) continue;
+                if (command.equals("quit")) break;
+                driver.busy = true;
+                try {
+                    out.println("ok " + driver.run(command));
+                } catch (Stop e) {
+                    out.println("error " + e.code + " " + e.getMessage());
+                } catch (Throwable e) {
+                    e.printStackTrace(out);
+                    out.println("error unexpected " + e);
+                }
+                driver.busy = driver.display != null;
+            }
+        } finally {
+            driver.close();
+        }
+        System.exit(0);
+    }
+
+    private String run(String command) throws Exception {
+        switch (command) {
+            case "state": return state();
+            case "export": return export();
+            case "received": return received();
+            case "restore": return restore();
+            case "close": close(); return "closed";
+            case "dump": open(); out.print(Ui.describe(ui.nodes(displayId()))); return "dump";
+            default: throw new Stop("unknown-command", command);
+        }
+    }
+
+    // ---- hidden display -------------------------------------------------------------------------
+
+    private void open() throws Exception {
+        if (display != null) return;
+        awake = ((PowerManager) context.getSystemService(Context.POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jwlsync:sync");
+        awake.acquire(5 * 60 * 1000L * pace);
+        reader = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 3);
+        reader.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
+            @Override public void onImageAvailable(ImageReader r) {
+                Image image = r.acquireLatestImage();
+                if (image != null) image.close();
+            }
+        }, new Handler(images.getLooper()));
+        // Hidden constants of DisplayManager, combined as scrcpy does for its own virtual displays
+        int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC | DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
+                | DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
+                | 1 << 6 // SUPPORTS_TOUCH
+                | 1 << 8; // DESTROY_CONTENT_ON_REMOVAL: the app must not jump onto the phone's screen when we finish
+        if (Build.VERSION.SDK_INT >= 33) flags |= 1 << 10 // TRUSTED
+                | 1 << 11 // OWN_DISPLAY_GROUP
+                | 1 << 12 // ALWAYS_UNLOCKED
+                | 1 << 13; // TOUCH_FEEDBACK_DISABLED
+        if (Build.VERSION.SDK_INT >= 34) flags |= 1 << 14 // OWN_FOCUS: do not take the keyboard away from the phone's screen
+                | 1 << 15; // DEVICE_DISPLAY_GROUP
+        Constructor<DisplayManager> constructor = DisplayManager.class.getDeclaredConstructor(Context.class);
+        constructor.setAccessible(true);
+        display = constructor.newInstance(context).createVirtualDisplay("Sincronizzazione", WIDTH, HEIGHT, DPI, reader.getSurface(), flags);
+        if (display == null) throw new Stop("no-display", "createVirtualDisplay returned null");
+        ui = new Ui();
+    }
+
+    private void close() {
+        RECEIVED.delete();
+        RETURN.delete();
+        if (ui != null) { ui.close(); ui = null; }
+        if (display != null) { display.release(); display = null; }
+        if (reader != null) { reader.close(); reader = null; }
+        if (awake != null) { if (awake.isHeld()) awake.release(); awake = null; }
+    }
+
+    private int displayId() { return display.getDisplay().getDisplayId(); }
+
+    // ---- what the user is doing -----------------------------------------------------------------
+
+    /** Sleeps without keeping the phone awake, so it costs nothing while the phone is asleep. */
+    private void watch() {
+        String last = "";
+        try {
+            for (; ; Thread.sleep(3000)) {
+                if (busy) continue;
+                String now = state();
+                String news = now.substring(now.indexOf(' '));
+                if (!news.equals(last) && !busy) out.println("state " + now);
+                last = news;
+            }
+        } catch (InterruptedException ignored) { }
+    }
+
+    /** Whether JW Library is on the phone's screen and when it last was. Times are the phone's own. */
+    private synchronized String state() {
+        long now = System.currentTimeMillis();
+        UsageStatsManager usage = (UsageStatsManager) context.getSystemService("usagestats");
+        if (eventsUntil == 0) {
+            UsageStats stats = usage.queryAndAggregateUsageStats(now - 90L * 24 * 3600 * 1000, now).get(JW);
+            if (stats != null) used = stats.getLastTimeUsed();
+            eventsUntil = now - 24 * 3600 * 1000L;
+        }
+        UsageEvents events = usage.queryEvents(eventsUntil, now + 1000);
+        UsageEvents.Event e = new UsageEvents.Event();
+        while (events.hasNextEvent()) {
+            events.getNextEvent(e);
+            int type = e.getEventType();
+            if (type == 26 || type == 27) open.clear(); // the phone was turned off or on
+            if (!JW.equals(e.getPackageName()) || e.getTimeStamp() < eventsUntil) continue;
+            if (type == UsageEvents.Event.MOVE_TO_FOREGROUND) open.add(e.getClassName());
+            else if (type == UsageEvents.Event.MOVE_TO_BACKGROUND || type == 23 || type == 24) open.remove(e.getClassName()); // paused, stopped, destroyed
+            else continue;
+            used = Math.max(used, e.getTimeStamp());
+        }
+        eventsUntil = now - 5000; // events can be recorded a little late
+        boolean screen = ((PowerManager) context.getSystemService(Context.POWER_SERVICE)).isInteractive();
+        return "now=" + now + " used=" + used + " in-use=" + (open.isEmpty() ? 0 : 1) + " screen=" + (screen ? 1 : 0) + " received=" + RECEIVED.lastModified();
+    }
+
+    private void leaveUserAlone() throws Exception {
+        if (state().contains(" in-use=1 ")) throw new Stop("in-use", "JW Library is open on the phone");
+        String sessions = sh("dumpsys", "media_session");
+        for (int at = sessions.indexOf("package=" + JW); at >= 0; at = sessions.indexOf("package=" + JW, at + 1)) {
+            int end = sessions.indexOf("package=", at + 8);
+            String session = sessions.substring(at, end < 0 ? sessions.length() : end);
+            if (session.contains("state=3,") || session.contains("state=PLAYING")) throw new Stop("in-use", "JW Library is playing");
+        }
+    }
+
+    // ---- commands -------------------------------------------------------------------------------
+
+    /** Makes the app create a backup and share it with our helper app. */
+    private String export() throws Exception {
+        if (display == null) leaveUserAlone();
+        open();
+        RECEIVED.delete();
+        Set<String> create = texts("action_backup_create"), label = Collections.singleton(HELPER_LABEL);
+        launch();
+        AccessibilityNodeInfo item, found;
+        long known = System.currentTimeMillis();
+        for (long end = deadline(45); ; ) {
+            List<AccessibilityNodeInfo> nodes = look();
+            if ((item = Ui.byText(nodes, JW, create)) != null) break;
+            if ((found = Ui.byId(nodes, JW, "action_backup_restore")) != null) tap("menu", found);
+            else if ((found = Ui.byId(nodes, JW, "nav_personal_study")) != null) tap("personal-study", found);
+            else if (System.currentTimeMillis() - known > 5000 * pace) { // an open note, a message, a page without the menu
+                if (nodes.isEmpty()) launch();
+                else step("back " + sh("input", "-d", "" + displayId(), "keyevent", "4"));
+                known = System.currentTimeMillis();
+            }
+            if (found != null) known = System.currentTimeMillis();
+            next(end, "no-menu", "the backup command was not found");
+        }
+        tap("create", item);
+        int scrolls = 0;
+        for (long end = deadline(40); !RECEIVED.exists(); ) { // with a single possible target Android skips the share sheet
+            List<AccessibilityNodeInfo> nodes = look();
+            if ((found = Ui.byText(nodes, null, label)) != null) { tap("share", found); break; }
+            if (scrolls < 30 && Ui.scroll(nodes, JW)) step("scroll " + ++scrolls);
+            else if ((found = Ui.byText(Ui.without(nodes, JW), null, MORE)) != null) tap("more", found);
+            next(end, "no-share", "our entry was not found in the share sheet");
+        }
+        for (long end = deadline(40); !RECEIVED.exists(); ) next(end, "no-file", "the backup did not arrive");
+        return received();
+    }
+
+    private static String received() throws Stop {
+        if (!RECEIVED.exists()) throw new Stop("no-file", "there is no backup");
+        return RECEIVED.getPath() + " " + RECEIVED.length();
+    }
+
+    /** Makes the app replace its data with the archive that the PC has put in the RETURN folder. */
+    private String restore() throws Exception {
+        if (display == null) leaveUserAlone();
+        open();
+        Set<String> done = texts("message_restore_successful"), failed = texts("message_restore_failed");
+        look();
+        step("open " + sh("cmd", "activity", "start-activity", "--display", "" + displayId(), "-a", Intent.ACTION_VIEW,
+                "-d", "file://" + RETURN, "-t", "application/octet-stream", "-n", JW + "/.activity.SiloContainer").replace('\n', ' '));
+        AccessibilityNodeInfo found;
+        for (long end = deadline(40); ; ) {
+            List<AccessibilityNodeInfo> nodes = look();
+            if (Ui.byText(nodes, JW, failed) != null) throw new Stop("refused", "JW Library did not accept the archive");
+            if (Ui.byId(nodes, JW, "restore_confirmation_title") != null && (found = Ui.byId(nodes, "android", "button1")) != null) break;
+            next(end, "no-dialog", "the restore request did not appear");
+        }
+        if (hold > 0) { step("hold"); Thread.sleep(hold); look(); }
+        tap("restore", found);
+        for (long end = deadline(90); ; ) {
+            List<AccessibilityNodeInfo> nodes = ui.nodes(displayId());
+            nodes.addAll(ui.elsewhere(displayId(), JW)); // from here on it cannot be stopped, wherever the app is
+            boolean good = Ui.byText(nodes, JW, done) != null;
+            if (!good && Ui.byText(nodes, JW, failed) == null) { next(end, "no-result", "the restore did not finish"); continue; }
+            if ((found = Ui.byId(nodes, "android", "button2")) != null) tap("dismiss", found);
+            if (!good) throw new Stop("failed", "JW Library could not restore the archive");
+            return "restored";
+        }
+    }
+
+    // ---- helpers --------------------------------------------------------------------------------
+
+    private void launch() throws Exception {
+        Intent start = context.getPackageManager().getLaunchIntentForPackage(JW);
+        if (start == null) throw new Stop("no-app", "JW Library is not installed");
+        look();
+        step("start " + sh("cmd", "activity", "start-activity", "--display", "" + displayId(), "-a", Intent.ACTION_MAIN, "-c", Intent.CATEGORY_LAUNCHER,
+                "-n", start.getComponent().flattenToShortString()).replace('\n', ' '));
+    }
+
+    /** A text of the app in all its languages, so that the phone's language does not matter. */
+    private Set<String> texts(String name) throws Exception {
+        Resources res = context.getPackageManager().getResourcesForApplication(JW);
+        int id = res.getIdentifier(name, "string", JW);
+        if (id == 0) throw new Stop("app-changed", "text not found: " + name);
+        Set<String> texts = new HashSet<>();
+        Configuration original = new Configuration(res.getConfiguration());
+        for (String locale : res.getAssets().getLocales()) {
+            Configuration c = new Configuration(original);
+            c.setLocale(Locale.forLanguageTag(locale));
+            res.updateConfiguration(c, null);
+            texts.add(res.getString(id).trim());
+        }
+        res.updateConfiguration(original, null);
+        texts.add(res.getString(id).trim());
+        return texts;
+    }
+
+    /**
+     * What is on the hidden display now. If the user has opened JW Library on the phone's own screen the work
+     * stops here, and a restore that was waiting for confirmation is cancelled: they may be writing a new note.
+     */
+    private List<AccessibilityNodeInfo> look() throws Exception {
+        List<AccessibilityNodeInfo> user = ui.elsewhere(displayId(), JW);
+        if (user.isEmpty()) return ui.nodes(displayId());
+        AccessibilityNodeInfo cancel = Ui.byId(user, "android", "button2");
+        if (cancel != null && Ui.byId(user, JW, "restore_confirmation_title") != null) tap("cancel", cancel);
+        throw new Stop("in-use", "JW Library was opened on the phone");
+    }
+
+    private void tap(String name, AccessibilityNodeInfo node) throws Exception {
+        step(name + (Ui.tap(node) ? "" : " (no reaction)"));
+        Thread.sleep(600);
+    }
+
+    private void next(long end, String code, String message) throws Exception {
+        if (System.currentTimeMillis() > end) {
+            out.print(Ui.describe(ui.nodes(displayId())));
+            throw new Stop(code, message);
+        }
+        Thread.sleep(250);
+    }
+
+    private long deadline(int seconds) { return System.currentTimeMillis() + seconds * 1000L * pace; }
+    private void step(String text) { out.println("step " + text); }
+
+    private static String sh(String... command) throws IOException, InterruptedException {
+        Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
+        p.getOutputStream().close();
+        ByteArrayOutputStream all = new ByteArrayOutputStream();
+        InputStream in = p.getInputStream();
+        byte[] b = new byte[4096];
+        for (int n; (n = in.read(b)) > 0; ) all.write(b, 0, n);
+        p.waitFor();
+        return all.toString("UTF-8").trim();
+    }
+}
