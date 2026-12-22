@@ -75,6 +75,12 @@ def pull(answer, to): return adb('pull', answer.split()[1], to).splitlines()[-1]
 
 say('Android', sh('getprop ro.build.version.release'), 'API', sh('getprop ro.build.version.sdk'), sh('getprop ro.build.fingerprint'), 'lingua', sh('getprop persist.sys.locale'), 'secure', sh('getprop ro.adb.secure'), 'utente', sh('id -un'), 'pagine', sh('getconf PAGE_SIZE'))
 sh('settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; svc power stayon true; settings put secure immersive_mode_confirmations confirmed')
+if os.environ.get('LINGUA'): # only possible on images that allow root
+    say(adb('root')); time.sleep(4); sh('setprop persist.sys.locale %s; stop; sleep 1; start' % os.environ['LINGUA'])
+    for i in range(60):
+        time.sleep(3)
+        if sh('getprop sys.boot_completed') == '1' and 'package:' in sh('pm path android'): break
+    time.sleep(12); say(adb('unroot')); time.sleep(4); say('lingua:', sh('getprop persist.sys.locale'), 'utente', sh('id -un'))
 say('JW Library:', adb('install', '-g', 'jw.apk', t=240)); say('aiuto:', adb('install', '-r', sys.argv[1], t=120))
 sh('input keyevent 224; wm dismiss-keyguard; am start -n %s/.MainActivity' % JW)
 for i in range(30):
@@ -86,8 +92,11 @@ for i in range(40):
     a = find(ui(), 'terms_of_use_accept_button')
     if not a: break
     if a.get('enabled') == 'true': tap(a); say('condizioni accettate'); time.sleep(3); continue
-    w = find(ui(), 'terms_of_use_web_app')
-    if w: x1, y1, x2, y2 = map(int, re.findall(r'-?\d+', w['bounds'])); [sh('input swipe %d %d %d %d 80' % ((x1 + x2) // 2, y2 - 20, (x1 + x2) // 2, y1 + 20)) for _ in range(4)]
+    top = find(ui(), 'terms_of_use_review_text')
+    if top: # scroll to the end of the terms, first with the finger, then with the keyboard
+        x1, _, x2, y1 = map(int, re.findall(r'-?\d+', top['bounds'])); y2 = int(re.findall(r'-?\d+', a['bounds'])[1]); x = (x1 + x2) // 2
+        if i % 2 == 0: sh('for i in 1 2 3 4 5 6 7 8; do input swipe %d %d %d %d 70; done' % (x, y2 - 60, x, y1 + 60))
+        else: sh('input tap %d %d; input keyevent 123; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do input keyevent 93; done' % (x1 + 5, y1 + 30))
 wait_tap('button2', t=30); wait_tap('nav_personal_study'); time.sleep(3); show(ui(), 30)
 sh('input keyevent 3'); time.sleep(4)
 
@@ -109,13 +118,26 @@ d.ask('close'); time.sleep(2); d.quit(); say(sh('dumpsys power | grep -m1 mWakef
 
 say('--- debug wireless'); time.sleep(3)
 say('wifi:', sh('cmd wifi status | head -4')); sh('settings put global adb_wifi_enabled 1'); time.sleep(5); n = ui(); show(n, 20)
-a = find(n, text='sempre|always')
+a = find(n, 'alwaysUse') or find(n, text='sempre|always')
 if a: tap(a); time.sleep(1)
 a = find(ui(), 'button1') or find(ui(), text='^consenti$|^allow$')
 if a: tap(a); time.sleep(4)
-port = sh('getprop service.adb.tls.port'); say('attivo:', sh('settings get global adb_wifi_enabled'), 'porta:', port, 'chiavi:', sh('ls -la /data/misc/adb 2>&1 | head -5'))
-say(adb('mdns', 'services'))
-if port.isdigit() and port != '0':
-    say(adb('forward', 'tcp:16000', 'tcp:' + port)); r = adb('connect', '127.0.0.1:16000'); say('connessione:', r); time.sleep(2)
-    say(subprocess.run(['adb', 'devices'], capture_output=True).stdout.decode()); r = subprocess.run(['adb', '-s', '127.0.0.1:16000', 'shell', 'echo ciao'], capture_output=True).stdout.decode(); check('ciao' in r, 'collegamento senza cavo e senza codice')
+time.sleep(3); say('attivo:', sh('settings get global adb_wifi_enabled'), 'proprieta:', sh('getprop | grep -iE "adb|tls"').replace('\n', ' ; ')); say(sh('dumpsys adb | head -40'))
+def announced():
+    m = re.search(r'(adb-\S+)\s+_adb-tls-connect\S*\s+(\S+):(\d+)', adb('mdns', 'services')); return m and m.groups()
+for i in range(10):
+    w = announced()
+    if w: break
+    time.sleep(2)
+say('annunciato:', w, 'seriale:', sh('getprop ro.serialno'), 'indirizzo:', sh('ip -f inet addr show wlan0 | grep inet'))
+if w:
+    say(adb('forward', 'tcp:16000', 'tcp:' + w[2])); r = adb('connect', '127.0.0.1:16000'); say('connessione:', r); time.sleep(2)
+    say(subprocess.run(['adb', 'devices'], capture_output=True).stdout.decode()); r = subprocess.run(['adb', '-s', '127.0.0.1:16000', 'shell', 'echo ciao'], capture_output=True); check(b'ciao' in r.stdout, 'collegamento senza cavo e senza codice ' + r.stderr.decode())
+    subprocess.run(['adb', 'disconnect', '127.0.0.1:16000'])
+say('esco e torno sulla rete Wi-Fi'); sh('cmd wifi set-wifi-enabled disabled'); time.sleep(6); say('senza rete:', sh('settings get global adb_wifi_enabled')); sh('cmd wifi set-wifi-enabled enabled')
+for i in range(15):
+    time.sleep(3); on = sh('settings get global adb_wifi_enabled')
+    if on == '1' and announced(): break
+n = ui(); a = find(n, 'alertTitle')
+say('dopo il ritorno:', on, announced(), 'domanda:', a and a.get('text')); check(on == '1', 'tornando sulla rete il debug wireless si riaccende da solo')
 say('ESITO:', 'tutto bene' if not fails else 'falliti: ' + '; '.join(fails))
